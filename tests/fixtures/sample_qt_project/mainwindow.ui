@@ -1,0 +1,8 @@
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <widget class="QPushButton" name="submitButton">
+   <property name="text"><string>Submit</string></property>
+  </widget>
+ </widget>
+</ui>
