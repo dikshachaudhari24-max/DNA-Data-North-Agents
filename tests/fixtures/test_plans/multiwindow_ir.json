@@ -1,0 +1,8 @@
+{
+  "schema_version":"1.0","plan_id":"multiwindow_ir","version":"1.0",
+  "oracle_provenance":"Manually verified dialog navigation and message requirement",
+  "tests":[{"test_id":"DIALOG_OPEN","name":"Open details window","module":"navigation","steps":[
+    {"action_id":"OPEN","action":"click","target":{"object_name":"openDetailsButton","widget_type":"QPushButton"}},
+    {"action_id":"WAIT","action":"wait_for","target":{"object_name":"dialogMessage"},"parameters":{"state":"visible"},"timeout_seconds":5}],
+    "assertions":[{"assertion_id":"DIALOG_MESSAGE","target":{"object_name":"dialogMessage","widget_type":"QLabel"},"property":"text","operator":"equals","expected":"Details ready"}]}]
+}

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from dna.core.exceptions import ProjectInspectionError
@@ -57,7 +58,7 @@ def inspect_project(project: Path, exclusions: tuple[str, ...] | None = None) ->
         for values in found.values():
             values.sort()
         build = (["qmake"] if found["pro"] else []) + (["cmake"] if found["cmake"] else [])
-        has_widgets = bool(found["ui"])
+        has_widgets = bool(found["ui"]) or _declares_qt_widgets(root, found)
         has_qml = bool(found["qml"])
         classification = (
             "Mixed Qt project"
@@ -78,3 +79,26 @@ def inspect_project(project: Path, exclusions: tuple[str, ...] | None = None) ->
         raise
     except OSError as exc:
         raise ProjectInspectionError(f"Unable to inspect project {project}: {exc}") from exc
+
+
+def _declares_qt_widgets(root: Path, files: dict[str, list[str]]) -> bool:
+    for relative in files["pro"]:
+        try:
+            if re.search(
+                r"(?m)^\s*QT\s*\+?=\s*[^#\r\n]*\bwidgets\b",
+                (root / relative).read_text(encoding="utf-8-sig"),
+                re.I,
+            ):
+                return True
+        except (OSError, UnicodeError):
+            continue
+    widget_include = re.compile(
+        r"#\s*include\s*[<\"]Q(?:Application|Widget|MainWindow|Dialog)[>\"]"
+    )
+    for relative in files["cpp"] + files["headers"]:
+        try:
+            if widget_include.search((root / relative).read_text(encoding="utf-8-sig")):
+                return True
+        except (OSError, UnicodeError):
+            continue
+    return False

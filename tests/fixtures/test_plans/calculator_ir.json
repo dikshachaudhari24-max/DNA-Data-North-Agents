@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "calculator_ir",
+  "version": "1.0",
+  "oracle_provenance": "Manually verified calculator requirements CALC-ADD and CALC-INVALID",
+  "tests": [
+    {
+      "test_id": "PLAN_ADD_001",
+      "name": "Add 10 and 20",
+      "module": "arithmetic",
+      "requirement_id": "CALC-ADD",
+      "preconditions": ["application_ready"],
+      "steps": [
+        {"action_id": "A1", "action": "set_text", "target": {"object_name": "firstInput", "widget_type": "QLineEdit"}, "value": "10"},
+        {"action_id": "A2", "action": "set_text", "target": {"object_name": "secondInput", "widget_type": "QLineEdit"}, "value": "20"},
+        {"action_id": "A3", "action": "click", "target": {"object_name": "addButton", "widget_type": "QPushButton"}}
+      ],
+      "assertions": [
+        {"assertion_id": "ASSERT_ADD", "target": {"object_name": "outputLabel", "widget_type": "QLabel"}, "property": "text", "operator": "equals", "expected": "30", "required": true}
+      ],
+      "timeout_seconds": 20,
+      "evidence_required": true
+    },
+    {
+      "test_id": "PLAN_INVALID_001",
+      "name": "Reject non-numeric input",
+      "module": "validation",
+      "requirement_id": "CALC-INVALID",
+      "depends_on": ["PLAN_ADD_001"],
+      "preconditions": ["application_ready"],
+      "steps": [
+        {"action_id": "A1", "action": "set_text", "target": {"object_name": "firstInput", "widget_type": "QLineEdit"}, "value": "abc"},
+        {"action_id": "A2", "action": "click", "target": {"object_name": "addButton", "widget_type": "QPushButton"}}
+      ],
+      "assertions": [
+        {"assertion_id": "ASSERT_INVALID", "target": {"object_name": "outputLabel"}, "property": "text", "operator": "equals", "expected": "Invalid input", "required": true}
+      ],
+      "timeout_seconds": 20,
+      "evidence_required": true
+    }
+  ]
+}

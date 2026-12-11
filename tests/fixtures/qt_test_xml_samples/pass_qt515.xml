@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TestCase name="TestButtonApp">
+<Environment>
+    <QtVersion>5.15.2</QtVersion>
+    <QtBuild>Qt 5.15.2 (x86_64&#x002D;little_endian&#x002D;llp64 shared (dynamic) release build; by GCC 8.1.0)</QtBuild>
+    <QTestVersion>5.15.2</QTestVersion>
+</Environment>
+<TestFunction name="initTestCase">
+<Incident type="pass" file="" line="0" />
+    <Duration msecs="0.8081"/>
+</TestFunction>
+<TestFunction name="testButton1">
+<Message type="qinfo" file="" line="0">
+    <Description><![CDATA[DNA_OBSERVATION TC001 10]]></Description>
+</Message>
+<Incident type="pass" file="" line="0" />
+    <Duration msecs="741.328"/>
+</TestFunction>
+<TestFunction name="testButton2">
+<Message type="qinfo" file="" line="0">
+    <Description><![CDATA[DNA_OBSERVATION TC002 20]]></Description>
+</Message>
+<Incident type="pass" file="" line="0" />
+    <Duration msecs="57.9608"/>
+</TestFunction>
+<TestFunction name="cleanupTestCase">
+<Incident type="pass" file="" line="0" />
+    <Duration msecs="0.1088"/>
+</TestFunction>
+<Duration msecs="801.05"/>
+</TestCase>

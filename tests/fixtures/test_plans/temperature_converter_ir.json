@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "temperature_converter_plan",
+  "version": "1.0",
+  "oracle_provenance": "Independently calculated Fahrenheit to Celsius conversion example.",
+  "tests": [
+    {
+      "test_id": "TEMP_32F_001",
+      "name": "Convert freezing point",
+      "module": "conversion",
+      "steps": [
+        {
+          "action_id": "enter_temperature",
+          "action": "set_text",
+          "target": {
+            "object_name": "temperatureInput"
+          },
+          "value": "32"
+        },
+        {
+          "action_id": "convert_temperature",
+          "action": "click",
+          "target": {
+            "object_name": "convertButton"
+          }
+        }
+      ],
+      "assertions": [
+        {
+          "assertion_id": "output_matches",
+          "target": {
+            "object_name": "temperatureOutput"
+          },
+          "property": "text",
+          "operator": "equals",
+          "expected": "0.0 \u00b0C"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+requirement_id,phase,module,group,description,priority,preconditions,dependencies,instructions,assertions
+REQ_EXAMPLE,1,example_module,example_group,"Replace with your requirement",medium,application_ready,,"[{""action"":""click"",""target"":""explicitObjectName""}]","[{""target"":""explicitObjectName"",""property"":""text"",""operator"":""equals"",""expected"":""independently known value""}]"

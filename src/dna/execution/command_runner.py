@@ -58,8 +58,16 @@ class CommandRunner:
             for reader in readers:
                 reader.join()
             raise CommandTimeoutError(
-                f"Command timed out after {self.timeout}s: {executable}"
+                f"Command timed out after {self.timeout}s: {executable}",
+                stdout.decode(errors="replace"),
+                stderr.decode(errors="replace"),
             ) from exc
+        except KeyboardInterrupt:
+            process.kill()
+            process.wait()
+            for reader in readers:
+                reader.join()
+            raise
         for reader in readers:
             reader.join()
 

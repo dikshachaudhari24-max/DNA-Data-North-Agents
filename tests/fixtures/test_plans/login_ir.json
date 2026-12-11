@@ -1,0 +1,16 @@
+{
+  "schema_version":"1.0","plan_id":"login_ir","version":"1.0",
+  "oracle_provenance":"Developer-authored controlled login fixture requirements",
+  "tests":[
+    {"test_id":"LOGIN_INVALID","name":"Reject invalid credentials","module":"authentication","steps":[
+      {"action_id":"USER","action":"set_text","target":{"object_name":"usernameField","widget_type":"QLineEdit"},"value":"intruder"},
+      {"action_id":"PASS","action":"set_text","target":{"object_name":"passwordField","widget_type":"QLineEdit"},"value":"wrong"},
+      {"action_id":"SUBMIT","action":"click","target":{"object_name":"loginButton","widget_type":"QPushButton"}}],
+     "assertions":[{"assertion_id":"LOGIN_ERR","target":{"object_name":"statusLabel"},"property":"text","operator":"equals","expected":"Invalid credentials"}]},
+    {"test_id":"LOGIN_VALID","name":"Accept controlled valid credentials","module":"authentication","steps":[
+      {"action_id":"USER","action":"set_text","target":{"object_name":"usernameField"},"value":"demo"},
+      {"action_id":"PASS","action":"set_text","target":{"object_name":"passwordField"},"value":"secret"},
+      {"action_id":"SUBMIT","action":"click","target":{"object_name":"loginButton"}}],
+     "assertions":[{"assertion_id":"LOGIN_OK","target":{"object_name":"statusLabel"},"property":"text","operator":"equals","expected":"Welcome"}]}
+  ]
+}

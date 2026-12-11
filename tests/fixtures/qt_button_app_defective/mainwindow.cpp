@@ -1,0 +1,19 @@
+#include "mainwindow.h"
+#include "ui_mainwindow.h"
+
+#include <QPushButton>
+
+MainWindow::MainWindow(QWidget *parent)
+    : QMainWindow(parent), ui(new Ui::MainWindow)
+{
+    ui->setupUi(this);
+    connect(ui->pushButton, &QPushButton::clicked, this,
+            [this] { ui->outputLabel->setText("10"); });
+    connect(ui->pushButton_2, &QPushButton::clicked, this,
+            [this] { ui->outputLabel->setText("25"); });
+}
+
+MainWindow::~MainWindow()
+{
+    delete ui;
+}

@@ -1,0 +1,2 @@
+requirement_id,phase,module,description,instructions,assertions,priority
+REQ_TEMP_WRONG,1,conversion,"Convert freezing point","[{""action"":""set_text"",""target"":""temperatureInput"",""value"":""32""},{""action"":""click"",""target"":""convertButton""}]","[{""target"":""temperatureOutput"",""property"":""text"",""operator"":""equals"",""expected"":""0.5 °C""},{""target"":""temperatureInput"",""property"":""text"",""operator"":""equals"",""expected"":""32""}]",high

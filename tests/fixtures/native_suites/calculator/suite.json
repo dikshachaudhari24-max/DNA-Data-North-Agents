@@ -1,0 +1,13 @@
+{
+  "suite_id": "calculator",
+  "version": "1.0.0",
+  "adapter": "qt_test",
+  "framework": "QtWidgets",
+  "qt_major": 5,
+  "test_source": "tst_calculator.cpp",
+  "test_cases": [
+    {"test_id": "CALC001", "name": "Addition", "function": "testAddition", "description": "10 plus 20 yields 30.", "expected": "30", "requirement_id": "CALC-ADD", "module": "arithmetic"},
+    {"test_id": "CALC002", "name": "Subtraction", "function": "testSubtraction", "description": "10 minus 20 yields -10.", "expected": "-10", "requirement_id": "CALC-SUB", "module": "arithmetic"},
+    {"test_id": "CALC003", "name": "Invalid input", "function": "testInvalidInput", "description": "Non-numeric input is reported.", "expected": "Invalid input", "requirement_id": "CALC-INVALID", "module": "validation"}
+  ]
+}

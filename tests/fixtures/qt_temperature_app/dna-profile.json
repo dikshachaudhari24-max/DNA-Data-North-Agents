@@ -1,0 +1,8 @@
+{
+    "application_id":  "temperature_converter_validation_fixture",
+    "entry_class":  "TemperatureWindow",
+    "entry_header":  "temperaturewindow.h",
+    "modules":  [
+                    "conversion"
+                ]
+}

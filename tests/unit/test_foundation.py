@@ -90,6 +90,11 @@ def test_command_runner_timeout() -> None:
         CommandRunner(timeout=0.1).run(sys.executable, ["-c", "import time; time.sleep(2)"])
 
 
+def test_command_runner_reports_abnormal_child_exit() -> None:
+    result = CommandRunner().run(sys.executable, ["-c", "import os; os.abort()"])
+    assert result.returncode != 0
+
+
 def test_cli_json_inspect(qt_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from dna.cli import main
 

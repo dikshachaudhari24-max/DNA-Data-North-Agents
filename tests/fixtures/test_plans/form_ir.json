@@ -1,0 +1,9 @@
+{
+  "schema_version":"1.0","plan_id":"form_ir","version":"1.0",
+  "oracle_provenance":"Manually verified form fixture output contract",
+  "tests":[{"test_id":"FORM_SUBMIT","name":"Set checkbox and dropdown","module":"form","steps":[
+    {"action_id":"ENABLE","action":"check","target":{"object_name":"enabledCheck","widget_type":"QCheckBox"}},
+    {"action_id":"MODE","action":"select","target":{"object_name":"modeCombo","widget_type":"QComboBox"},"value":"Report"},
+    {"action_id":"APPLY","action":"click","target":{"object_name":"applyButton","widget_type":"QPushButton"}}],
+    "assertions":[{"assertion_id":"FORM_OUTPUT","target":{"object_name":"resultLabel","widget_type":"QLabel"},"property":"text","operator":"equals","expected":"Enabled:Report"}]}]
+}

@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     compiler_path: Path | None = None
     make_path: Path | None = None
     subprocess_timeout: float = Field(default=10, gt=0, le=3600)
+    build_timeout_seconds: float = Field(default=300, gt=0, le=7200)
+    test_timeout_seconds: float = Field(default=90, gt=0, le=3600)
+    max_qt_xml_bytes: int = Field(default=10_485_760, gt=0, le=100_000_000)
+    test_suite_dir: Path = Path("test_suites")
     max_output_bytes: int = Field(default=1_048_576, gt=0, le=100_000_000)
     inspection_exclusions: tuple[str, ...] = DEFAULT_EXCLUSIONS
 

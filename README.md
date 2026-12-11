@@ -1,38 +1,46 @@
-# DNA — Data North Agents
+# DNA - Data North Agents
 
-DNA is a Python foundation for future requirement-driven testing of Qt applications. The long-term goal includes automated planning, build/test workflows, and reporting. Phase 1 is strictly local infrastructure: discovery and inspection, structured UI extraction, workspaces, controlled commands, and source fingerprints. It has no LLM, cloud, or test-generation integration.
+DNA is a local, deterministic Qt application testing harness. Phase 1 provides typed configuration, environment detection, project inspection, Qt Designer UI parsing, bounded process execution, isolated workspaces, and SHA-256 integrity checks. Phase 2 adds application profiles, capability reporting, a versioned Test IR, a reusable runtime Qt Test harness, optional trusted native-suite compatibility, module dependencies, protected assertions, observations, and structured reports.
 
-## Stack and layout
+DNA runs locally without a cloud LLM or internet connection. It never edits the original application to make tests pass. Tests build in a separate workspace and source/oracle integrity is checked around execution.
 
-Python 3.12, Pydantic v2 / Pydantic Settings, argparse, pytest, pytest-cov, Ruff, and mypy. Services are separated under `src/dna` into core, environment, project, execution, workspace, and security modules. See [architecture](docs/architecture.md) and [setup](docs/setup.md).
+## Supported projects
 
-```text
-src/dna/       CLI and reusable services
-tests/         Unit tests and Qt project fixtures
-configs/       Safe defaults
-docs/          Architecture, setup, and phase record
-scripts/       Windows setup and verification
-```
+The current end-to-end adapter supports compatible Windows Qt 5 Widgets C++ projects using qmake, MinGW, and Qt Test, with Designer forms or programmatically constructed widgets. It compiles selected application classes into an isolated test executable; it does not black-box test a released production binary. Qt Quick/QML, Qt 6, CMake, custom `.pri` imports, external SDK/library linkage, hardware integrations, and arbitrary qmake logic are outside the verified adapter scope.
 
-## Setup
+## Quick start
 
-Install Python 3.12 and Git, then run `scripts/setup.ps1`. Activate `.venv\Scripts\Activate.ps1`. The settings precedence is defaults, `configs/default.json`, `.env`, process environment, then explicit CLI/service overrides. Environment settings use the `DNA_` prefix. `.env.example` contains safe values.
-
-## CLI
+Install Python 3.12, Git, and (for real Qt tests) a compatible Qt 5 Widgets/Test kit with matching MinGW and `mingw32-make`. Then run:
 
 ```powershell
-python -m dna --help
-python -m dna --version
+powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
+.\.venv\Scripts\Activate.ps1
 python -m dna doctor
-python -m dna inspect --project 'D:\QTAutoTest' --json
-python -m dna widgets --project 'D:\QTAutoTest'
-python -m dna workspace create
-python -m dna integrity snapshot --project 'D:\QTAutoTest'
-python -m dna integrity verify --project 'D:\QTAutoTest' --baseline reports\integrity-QTAutoTest.json
+python -m dna profile --project <qt-project>
+python -m dna plan validate --file <plan.json>
+python -m dna test --project <qt-project> --plan <plan.json>
+python -m dna requirements validate --file <requirements.csv>
+python -m dna plan generate --project <qt-project> --requirements <requirements.csv>
+python -m dna test --project <qt-project> --requirements <requirements.csv>
 ```
 
-Inspection is read-only. Integrity snapshots detect modifications, additions, and deletions; hashes do not prevent changes. Path checks are application-level controls, not an OS sandbox. Phase 1 does not compile or execute the inspected Qt application.
+For structured plans, validate then execute:
 
-## Verification and roadmap
+```powershell
+python -m dna plan validate --file <plan.json>
+python -m dna test --project <qt-project> --plan <plan.json> --module authentication
+```
 
-Run `scripts/verify.ps1` for tests, coverage (85% threshold), lint, formatting, typing, and CLI checks. Current machine verification status is recorded in [phase_01.md](docs/phase_01.md). Next phases may add requirements parsing and controlled Qt test orchestration after explicit authorization; AI orchestration and cloud services are out of scope here.
+Other commands include `dna capabilities`, `dna adapters list`, `dna suites list`, and `dna report --run-id <run-id>`. The default native suite registry is empty; the two-button and calculator native suites are validation fixtures only. See [Windows setup](docs/setup.md) for toolchain configuration.
+
+## Architecture and verification
+
+The core engine consumes a validated, application-independent JSON plan. A shared Qt Test runtime harness reads the plan at execution time, discovers widgets by runtime selectors, dispatches registered actions, evaluates fixed assertions, and emits Qt XML observations. Only a small profile-based application factory is generated in the isolated workspace. The adapter snapshots supported sources, builds one test executable for the plan, and runs its data-driven scenarios through that same executable.
+
+- [Phase 1 implementation record](docs/phase_01.md)
+- [Phase 2 implementation and known limits](docs/phase_02.md)
+- [Phase 3 requirement processing and verification](docs/phase_03.md)
+- [Requirement CSV format](docs/requirement_format.md)
+- [Architecture](docs/architecture.md)
+
+The validated environment is Python 3.12.14, Qt 5.15.2, and MinGW 8.1.0. The Phase 3 regression run passed 118 tests, including 14 real Qt cases, at 87.33% coverage. It also exercises correct and incorrect CSV-derived oracles on the generic temperature-converter fixture. See [Phase 3](docs/phase_03.md) for result details and limitations.

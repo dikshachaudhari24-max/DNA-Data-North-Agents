@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dna-data-north-agents"
 version = "0.1.0"
-description = "Read-only Qt project inspection and testing infrastructure"
+description = "Deterministic local Qt testing infrastructure"
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2.7,<3", "pydantic-settings>=2.2,<3"]
 
@@ -18,9 +18,18 @@ dna = "dna.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"dna.native" = ["*.cpp", "*.h"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -m 'not real_qt'"
+markers = [
+  "unit: portable Python unit tests",
+  "integration: tests combining DNA components",
+  "real_qt: requires the compatible local Qt toolchain",
+  "end_to_end: complete build and Qt Test execution workflow",
+]
 
 [tool.coverage.run]
 source = ["dna"]

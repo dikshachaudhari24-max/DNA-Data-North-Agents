@@ -1,0 +1,192 @@
+{
+    "schema_version":  "1.0",
+    "plan_id":  "runtime_action_catalog",
+    "version":  "1.0",
+    "oracle_provenance":  "Known values from the isolated action catalog fixture.",
+    "tests":  [
+                  {
+                      "test_id":  "ACTIONS_001",
+                      "name":  "Dispatch supported runtime widget actions",
+                      "module":  "interaction",
+                      "steps":  [
+                                    {
+                                        "action_id":  "text_set_initial",
+                                        "action":  "set_text",
+                                        "target":  {
+                                                       "object_name":  "entry"
+                                                   },
+                                        "value":  "discard"
+                                    },
+                                    {
+                                        "action_id":  "text_clear",
+                                        "action":  "clear",
+                                        "target":  {
+                                                       "object_name":  "entry"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "text_set",
+                                        "action":  "set_text",
+                                        "target":  {
+                                                       "object_name":  "entry"
+                                                   },
+                                        "value":  "A"
+                                    },
+                                    {
+                                        "action_id":  "key_return",
+                                        "action":  "key_press",
+                                        "target":  {
+                                                       "object_name":  "entry"
+                                                   },
+                                        "value":  "Return"
+                                    },
+                                    {
+                                        "action_id":  "wait_visible",
+                                        "action":  "wait_for",
+                                        "target":  {
+                                                       "object_name":  "status"
+                                                   },
+                                        "parameters":  {
+                                                           "state":  "visible"
+                                                       }
+                                    },
+                                    {
+                                        "action_id":  "check_toggle",
+                                        "action":  "check",
+                                        "target":  {
+                                                       "object_name":  "toggle"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "uncheck_toggle",
+                                        "action":  "uncheck",
+                                        "target":  {
+                                                       "object_name":  "toggle"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "select_beta",
+                                        "action":  "select",
+                                        "target":  {
+                                                       "object_name":  "choice"
+                                                   },
+                                        "value":  "Beta"
+                                    },
+                                    {
+                                        "action_id":  "read_combo",
+                                        "action":  "read_text",
+                                        "target":  {
+                                                       "object_name":  "choice"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "read_enabled",
+                                        "action":  "read_property",
+                                        "target":  {
+                                                       "object_name":  "status"
+                                                   },
+                                        "parameters":  {
+                                                           "property":  "enabled"
+                                                       }
+                                    },
+                                    {
+                                        "action_id":  "read_spin_value",
+                                        "action":  "read_value",
+                                        "target":  {
+                                                       "object_name":  "number"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "read_visible",
+                                        "action":  "is_visible",
+                                        "target":  {
+                                                       "object_name":  "status"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "read_button_enabled",
+                                        "action":  "is_enabled",
+                                        "target":  {
+                                                       "object_name":  "doubleButton"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "read_cell",
+                                        "action":  "table_cell",
+                                        "target":  {
+                                                       "object_name":  "table"
+                                                   },
+                                        "parameters":  {
+                                                           "row":  0,
+                                                           "column":  0
+                                                       }
+                                    },
+                                    {
+                                        "action_id":  "double_click",
+                                        "action":  "double_click",
+                                        "target":  {
+                                                       "object_name":  "doubleButton"
+                                                   }
+                                    },
+                                    {
+                                        "action_id":  "wait_enabled",
+                                        "parameters":  {
+                                                           "state":  "enabled"
+                                                       },
+                                        "target":  {
+                                                       "object_name":  "doubleButton"
+                                                   },
+                                        "action":  "wait_for"
+                                    }
+                                ],
+                      "assertions":  [
+                                         {
+                                             "assertion_id":  "status_matches",
+                                             "target":  {
+                                                            "object_name":  "status"
+                                                        },
+                                             "property":  "text",
+                                             "operator":  "equals",
+                                             "expected":  "double-clicked"
+                                         }
+                                     ],
+                      "cleanup":  [
+                                      {
+                                          "action_id":  "cleanup_toggle",
+                                          "target":  {
+                                                         "object_name":  "toggle"
+                                                     },
+                                          "action":  "uncheck"
+                                      }
+                                  ]
+                  },
+                  {
+                      "module":  "interaction",
+                      "assertions":  [
+                                         {
+                                             "expected":  [
+                                                              7,
+                                                              7
+                                                          ],
+                                             "operator":  "range",
+                                             "assertion_id":  "value_in_range",
+                                             "property":  "value",
+                                             "target":  {
+                                                            "object_name":  "number"
+                                                        }
+                                         }
+                                     ],
+                      "test_id":  "ACTIONS_RANGE_002",
+                      "name":  "Compare numeric range at runtime",
+                      "steps":  [
+                                    {
+                                        "action_id":  "read_value_for_range",
+                                        "target":  {
+                                                       "object_name":  "number"
+                                                   },
+                                        "action":  "read_value"
+                                    }
+                                ]
+                  }
+              ]
+}

@@ -1,5 +1,7 @@
 # Phase 1 implementation record
 
+Historical verification record from Phase 1 completion. Phase 2 implementation and its current status are documented in [phase_02.md](phase_02.md).
+
 ## Implemented
 
 Typed configuration with documented precedence, rotating logs, custom exceptions, local tool detection, read-only Qt project inventory, XML `.ui` extraction, bounded-output `shell=False` subprocess execution, isolated workspaces, application-level path validation, SHA-256 snapshots and verification, and the `argparse` CLI. The checked-in lock records the exact Windows development environment. No cloud services or automated C++ test execution were added.
@@ -21,4 +23,4 @@ The inspector excludes common generated and IDE directories and does not recurse
 
 ## Acceptance and readiness
 
-The Phase 1 acceptance criteria are met for the implemented scope: package installation in the project virtual environment, locked dependencies, configuration, diagnostics, inspection, UI parsing, command runner, workspaces, integrity operations, CLI, tests/coverage, lint, typing, documentation, and source-preservation check. The local Qt stack is ready for subsequent explicit Phase 2 planning. No Phase 2 work has started.
+The Phase 1 acceptance criteria are met for the implemented scope: package installation in the project virtual environment, locked dependencies, configuration, diagnostics, inspection, UI parsing, command runner, workspaces, integrity operations, CLI, tests/coverage, lint, typing, documentation, and source-preservation check. The local Qt stack is ready for subsequent explicit Phase 2 planning. At the time of this Phase 1 record, Phase 2 work had not started.

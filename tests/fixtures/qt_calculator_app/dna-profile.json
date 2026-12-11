@@ -1,0 +1,8 @@
+{
+  "application_id": "qt_calculator_fixture",
+  "qt_version": "5.15.2",
+  "entry_class": "CalculatorWindow",
+  "entry_header": "calculatorwindow.h",
+  "external_dependencies": [],
+  "modules": ["calculator"]
+}

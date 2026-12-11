@@ -23,7 +23,10 @@ class CommandExecutionError(DNAError):
 
 
 class CommandTimeoutError(CommandExecutionError):
-    pass
+    def __init__(self, message: str, stdout: str = "", stderr: str = "") -> None:
+        super().__init__(message)
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 class WorkspaceError(DNAError):
