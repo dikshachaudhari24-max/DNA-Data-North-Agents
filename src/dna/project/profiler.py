@@ -82,6 +82,10 @@ def profile_inventory(
         raise ProjectInspectionError("Profile override contains unsupported fields")
     entry_class = overrides.get("entry_class")
     entry_header = overrides.get("entry_header")
+    inferred_entry = False
+    if entry_class is None and entry_header is None:
+        entry_class, entry_header = _infer_default_entry(root, inventory)
+        inferred_entry = entry_class is not None
     if entry_class is not None and (
         not isinstance(entry_class, str) or not re.fullmatch(r"[A-Za-z_]\w*", entry_class)
     ):
@@ -129,6 +133,49 @@ def profile_inventory(
         warnings=tuple(inventory.warnings)
         + ("Qt version and external dependencies are not inferred from arbitrary C++ code",),
         confirmed_fields=("root", "files", "build_systems", "entry_points"),
-        inferred_fields=("classification", "framework_families", "modules", "supported_strategies"),
+        inferred_fields=(
+            "classification",
+            "framework_families",
+            "modules",
+            "supported_strategies",
+            *(("entry_class", "entry_header") if inferred_entry else ()),
+        ),
     )
     return profile
+
+
+def _infer_default_entry(root: Path, inventory: ProjectInventory) -> tuple[str | None, str | None]:
+    """Infer one default-constructible app widget from the main entry point."""
+    headers = [root / relative for relative in inventory.files.get("headers", [])]
+    header_classes: dict[str, str] = {}
+    declaration = re.compile(r"\bclass\s+([A-Za-z_]\w*)\s*(?::|\{)")
+    for header in headers:
+        try:
+            if header.stat().st_size > 1_000_000:
+                continue
+            for class_name in declaration.findall(header.read_text(encoding="utf-8-sig")):
+                header_classes.setdefault(class_name, header.relative_to(root).as_posix())
+        except (OSError, UnicodeError, ValueError):
+            continue
+    instance_declaration = re.compile(
+        r"(?m)^\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:;|\{\s*\}|\(\s*\))"
+    )
+    candidates: set[str] = set()
+    for relative in inventory.entry_points:
+        entry = root / relative
+        try:
+            if entry.stat().st_size > 1_000_000:
+                continue
+            source = entry.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            continue
+        for class_name, instance_name in instance_declaration.findall(source):
+            if class_name not in header_classes:
+                continue
+            if not re.search(rf"\b{re.escape(instance_name)}\s*\.\s*show\s*\(", source):
+                continue
+            candidates.add(class_name)
+    if len(candidates) != 1:
+        return None, None
+    class_name = candidates.pop()
+    return class_name, header_classes[class_name]

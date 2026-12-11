@@ -15,8 +15,8 @@ def test_profile_capability_and_assertion_failure_edges():
     assert detect_capabilities(profile)
     assert detect_capabilities(object()) == ()
     with pytest.raises(ValueError, match="entry_class and entry_header"):
-        profile.model_copy(update={"entry_class": "MainWindow"}).__class__(
-            **{**profile.model_dump(), "entry_class": "MainWindow"}
+        profile.model_copy(update={"entry_class": "MainWindow", "entry_header": None}).__class__(
+            **{**profile.model_dump(), "entry_class": "MainWindow", "entry_header": None}
         )
     spec = AssertionSpec(
         assertion_id="A",

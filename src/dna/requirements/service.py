@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from dna.core.config import Settings
+from dna.intelligence.planner import AIRequirementPlanner
+from dna.planning.interfaces import PlanningScope
 from dna.planning.planner import PlanningResult, build_test_plan
 from dna.requirements.loader import RequirementSet, load_requirements
 from dna.testing.engine import TestingEngine
@@ -25,6 +27,7 @@ def prepare_plan(
     priority: str | None = None,
     group: str | None = None,
     column_mapping: dict[str, str] | None = None,
+    planner: str = "deterministic",
 ) -> tuple[RequirementSet, PlanningResult, Path]:
     requirements = load_requirements(requirement_file, column_mapping=column_mapping)
     planning = build_test_plan(
@@ -36,6 +39,34 @@ def prepare_plan(
         priority=priority,
         group=group,
     )
+    if planner not in {"deterministic", "auto", "ai"}:
+        raise ValueError("planner must be deterministic, auto, or ai")
+    model_status: dict[str, Any] = {
+        "planner": planner,
+        "provider": "ollama",
+        "model": settings.llm_model,
+        "model_calls": 0,
+        "local_only": True,
+        "cloud_fallback": False,
+    }
+    ai_candidate_artifacts: list[dict[str, Any]] = []
+    if planner in {"auto", "ai"}:
+        ai_planner = AIRequirementPlanner(settings)
+        planning = ai_planner.plan(
+            project,
+            requirements,
+            PlanningScope(
+                phase=phase,
+                module=module,
+                requirement_ids=requirement_ids,
+                priority=priority,
+                group=group,
+            ),
+            deterministic=planning,
+        )
+        model_status["model_calls"] = ai_planner.gateway.calls_made
+        model_status["used"] = ai_planner.gateway.calls_made > 0
+        ai_candidate_artifacts = ai_planner.candidate_artifacts
     workspace = WorkspaceManager(settings.workspace_dir).create()
     requirement_dir = workspace.path / "requirements"
     planning_dir = workspace.path / "planning"
@@ -65,6 +96,21 @@ def prepare_plan(
     (planning_dir / "planning_diagnostics.json").write_text(
         json.dumps(list(planning.diagnostics), indent=2), encoding="utf-8"
     )
+    (planning_dir / "inference.json").write_text(
+        json.dumps(model_status, indent=2), encoding="utf-8"
+    )
+    (planning_dir / "candidate_plan.json").write_text(
+        json.dumps(ai_candidate_artifacts, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    unresolved = [
+        item.model_dump(mode="json")
+        for item in planning.requirements
+        if item.status.value in {"UNRESOLVED", "INCOMPLETE", "UNSUPPORTED", "INVALID"}
+        and "Not selected by scope" not in item.diagnostics
+    ]
+    (planning_dir / "unresolved_requirements.json").write_text(
+        json.dumps(unresolved, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     if planning.plan:
         (planning_dir / "test_plan.json").write_text(
             planning.plan.model_dump_json(indent=2), encoding="utf-8"
@@ -83,6 +129,7 @@ def generate_plan(
     priority: str | None = None,
     group: str | None = None,
     column_mapping: dict[str, str] | None = None,
+    planner: str = "deterministic",
 ) -> dict[str, Any]:
     requirements, planning, workspace = prepare_plan(
         project,
@@ -94,6 +141,7 @@ def generate_plan(
         priority=priority,
         group=group,
         column_mapping=column_mapping,
+        planner=planner,
     )
     return {
         "workspace": str(workspace),
@@ -101,6 +149,7 @@ def generate_plan(
         "test_plan": planning.plan.model_dump(mode="json") if planning.plan else None,
         "requirements": [item.model_dump(mode="json") for item in planning.requirements],
         "diagnostics": list(planning.diagnostics),
+        "planning_mode": planner,
     }
 
 
@@ -131,6 +180,7 @@ def execute_requirements(
     priority: str | None = None,
     group: str | None = None,
     column_mapping: dict[str, str] | None = None,
+    planner: str = "deterministic",
 ) -> dict[str, Any]:
     requirements, planning, workspace = prepare_plan(
         project,
@@ -142,6 +192,7 @@ def execute_requirements(
         priority=priority,
         group=group,
         column_mapping=column_mapping,
+        planner=planner,
     )
     if planning.plan is None:
         statuses = {
@@ -284,6 +335,11 @@ def _report(
     scope: dict[str, Any],
     workspace_path: Path,
 ) -> dict[str, Any]:
+    inference_path = workspace_path / "planning" / "inference.json"
+    try:
+        inference = json.loads(inference_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        inference = {"local_only": True, "status": "not-recorded"}
     test_to_requirement = (
         {item.test_id: item.requirement_id for item in planning.plan.tests} if planning.plan else {}
     )
@@ -352,6 +408,7 @@ def _report(
         else ("protected_snapshot_created" if run is None else run.oracle_integrity),
         "requirement_results": requirement_rows,
         "planning_diagnostics": list(planning.diagnostics),
+        "local_inference": inference,
         "module_results": module_results,
         "phase_results": phase_results,
         "traceability": {row["requirement_id"]: row["test_ids"] for row in requirement_rows},

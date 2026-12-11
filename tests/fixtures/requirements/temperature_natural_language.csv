@@ -1,0 +1,2 @@
+requirement_id,phase,module,description,expected_behavior,instructions,assertions,priority
+REQ_AI_TEMP_001,1,conversion,"Enter 32 in temperatureInput and activate convertButton; verify the output is 0.0 °C.","temperatureOutput displays 0.0 °C",,"[{""target"":""temperatureOutput"",""property"":""text"",""operator"":""equals"",""expected"":""0.0 °C""},{""target"":""temperatureInput"",""property"":""text"",""operator"":""equals"",""expected"":""32""}]",high

@@ -7,6 +7,8 @@ from dna import __version__
 from dna.core.config import load_settings
 from dna.core.exceptions import DNAError
 from dna.environment.detector import detect_environment
+from dna.intelligence.planner import AIRequirementPlanner
+from dna.llm.gateway import ModelGateway
 from dna.project.capabilities import QT_TEST_CAPABILITIES
 from dna.project.inspector import inspect_project
 from dna.project.profiler import profile_project
@@ -48,6 +50,7 @@ def _parser() -> argparse.ArgumentParser:
     generate.add_argument("--priority")
     generate.add_argument("--group")
     generate.add_argument("--mapping", type=Path)
+    generate.add_argument("--planner", choices=("auto", "ai", "deterministic"), default="auto")
     reqs = commands.add_parser("requirements").add_subparsers(dest="action", required=True)
     for req_action in ("validate", "inspect"):
         req_cmd = reqs.add_parser(req_action)
@@ -86,6 +89,7 @@ def _parser() -> argparse.ArgumentParser:
     test.add_argument("--priority")
     test.add_argument("--group")
     test.add_argument("--mapping", type=Path)
+    test.add_argument("--planner", choices=("auto", "ai", "deterministic"), default="auto")
     test.add_argument("--profile-override", type=Path)
     test.add_argument("--json", action="store_true", dest="as_json")
     report = commands.add_parser("report", help="Retrieve a previous testing report")
@@ -94,6 +98,10 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument(
         "--requirements", action="store_true", help="Show the requirement traceability report"
     )
+    model = commands.add_parser("model", help="Check local Qwen inference")
+    model_subcommands = model.add_subparsers(dest="action", required=True)
+    model_subcommands.add_parser("status")
+    model_subcommands.add_parser("test")
     return parser
 
 
@@ -109,6 +117,14 @@ def main(argv: list[str] | None = None) -> int:
                 if all(t["status"] == "installed" for t in report["tools"] if t["required"])
                 else 1
             )
+        if args.command == "model":
+            if args.action == "status":
+                status = ModelGateway(settings).status()
+                print(json.dumps(status.model_dump(mode="json"), indent=2))
+                return 0 if status.model_available else 2
+            result = AIRequirementPlanner(settings).test_inference()
+            print(json.dumps(result, indent=2))
+            return 0
         if args.command == "profile":
             profile_data = profile_project(args.project, args.override)
             payload = profile_data.model_dump(mode="json")
@@ -135,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
                     priority=args.priority,
                     group=args.group,
                     column_mapping=mapping,
+                    planner=args.planner,
                 )
                 print(json.dumps(output, indent=2, ensure_ascii=False))
                 return 0 if output["test_plan"] else 3
@@ -204,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
                     priority=args.priority,
                     group=args.group,
                     column_mapping=mapping,
+                    planner=args.planner,
                 )
                 print(json.dumps(report, indent=2, ensure_ascii=False))
                 statuses = {item["status"] for item in report["requirement_results"]}

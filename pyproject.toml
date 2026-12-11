@@ -7,7 +7,7 @@ name = "dna-data-north-agents"
 version = "0.1.0"
 description = "Deterministic local Qt testing infrastructure"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.7,<3", "pydantic-settings>=2.2,<3"]
+dependencies = ["pydantic>=2.7,<3", "pydantic-settings>=2.2,<3", "ollama>=0.4,<1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "pytest-cov>=5,<7", "ruff>=0.5,<1", "mypy>=1.10,<2"]
@@ -20,6 +20,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "dna.native" = ["*.cpp", "*.h"]
+"dna.prompts" = ["*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

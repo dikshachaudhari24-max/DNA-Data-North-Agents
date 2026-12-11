@@ -1,0 +1,2 @@
+requirement_id,phase,module,description,expected_behavior,instructions,assertions,priority
+REQ_AI_GREETING_001,1,greeting,"Type Mira into guestName and activate sayHello; welcomeLabel should display Hello, Mira!.","welcomeLabel displays Hello, Mira!",,"[{""target"":""welcomeLabel"",""property"":""text"",""operator"":""equals"",""expected"":""Hello, Mira!""},{""target"":""guestName"",""property"":""text"",""operator"":""equals"",""expected"":""Mira""}]",high

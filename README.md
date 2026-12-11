@@ -2,7 +2,7 @@
 
 DNA is a local, deterministic Qt application testing harness. Phase 1 provides typed configuration, environment detection, project inspection, Qt Designer UI parsing, bounded process execution, isolated workspaces, and SHA-256 integrity checks. Phase 2 adds application profiles, capability reporting, a versioned Test IR, a reusable runtime Qt Test harness, optional trusted native-suite compatibility, module dependencies, protected assertions, observations, and structured reports.
 
-DNA runs locally without a cloud LLM or internet connection. It never edits the original application to make tests pass. Tests build in a separate workspace and source/oracle integrity is checked around execution.
+DNA's testing pipeline and configured model gateway run locally; no external inference provider or fallback is allowed. Initial model installation requires internet access. DNA never edits the original application to make tests pass. Tests build in a separate workspace and source/oracle integrity is checked around execution.
 
 ## Supported projects
 
@@ -22,6 +22,9 @@ python -m dna test --project <qt-project> --plan <plan.json>
 python -m dna requirements validate --file <requirements.csv>
 python -m dna plan generate --project <qt-project> --requirements <requirements.csv>
 python -m dna test --project <qt-project> --requirements <requirements.csv>
+python -m dna model status
+python -m dna model test
+python -m dna plan generate --project <qt-project> --requirements <requirements.csv> --planner auto
 ```
 
 For structured plans, validate then execute:
@@ -40,7 +43,10 @@ The core engine consumes a validated, application-independent JSON plan. A share
 - [Phase 1 implementation record](docs/phase_01.md)
 - [Phase 2 implementation and known limits](docs/phase_02.md)
 - [Phase 3 requirement processing and verification](docs/phase_03.md)
+- [Phase 4 local intelligence implementation and limitations](docs/phase_04.md)
+- [Local model configuration](docs/local_model_configuration.md)
+- [Local security policy](docs/local_security_policy.md)
 - [Requirement CSV format](docs/requirement_format.md)
 - [Architecture](docs/architecture.md)
 
-The validated environment is Python 3.12.14, Qt 5.15.2, and MinGW 8.1.0. The Phase 3 regression run passed 118 tests, including 14 real Qt cases, at 87.33% coverage. It also exercises correct and incorrect CSV-derived oracles on the generic temperature-converter fixture. See [Phase 3](docs/phase_03.md) for result details and limitations.
+The previous Phase 3 baseline passed 118 tests at 87.33% coverage. The Phase 4 complete regression passed 127 tests, including 14 real Qt cases, at 85.10% coverage. Genuine Qwen-generated plans passed on a temperature-conversion app and a previously unseen greeting app; a deliberately defective greeting app failed against the independent oracle. See [Phase 4](docs/phase_04.md) for evidence and remaining limitations.

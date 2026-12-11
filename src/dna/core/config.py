@@ -31,6 +31,97 @@ class Settings(BaseSettings):
     test_suite_dir: Path = Path("test_suites")
     max_output_bytes: int = Field(default=1_048_576, gt=0, le=100_000_000)
     inspection_exclusions: tuple[str, ...] = DEFAULT_EXCLUSIONS
+    llm_enabled: bool = True
+    llm_provider: str = "ollama"
+    llm_model: str = "qwen3.5:4b-q4_K_M"
+    llm_base_url: str = "http://127.0.0.1:11434"
+    llm_context_length: int = Field(default=2048, ge=1024, le=8192)
+    llm_max_output_tokens: int = Field(default=768, ge=32, le=2048)
+    llm_temperature: float = Field(default=0.1, ge=0, le=1)
+    llm_thinking_enabled: bool = False
+    llm_timeout_seconds: float = Field(default=180, gt=0, le=600)
+    llm_max_concurrent_requests: int = Field(default=1, ge=1, le=1)
+    llm_max_plan_corrections: int = Field(default=1, ge=0, le=1)
+    llm_max_calls_per_batch: int = Field(default=3, ge=1, le=10)
+    llm_keep_alive: str = "5m"
+    llm_allow_cloud: bool = False
+    llm_fallback_enabled: bool = False
+    security_local_only: bool = True
+    security_allow_external_inference: bool = False
+    security_allow_arbitrary_commands: bool = False
+    security_allow_source_modification: bool = False
+    security_allow_oracle_modification: bool = False
+    context_max_bytes: int = Field(default=32768, ge=1024, le=131072)
+    context_source_file_bytes: int = Field(default=12000, ge=256, le=65536)
+    context_exclusions: tuple[str, ...] = (
+        "*.env",
+        "*secret*",
+        "*credential*",
+        "*password*",
+        "*token*",
+        "*.pem",
+        "*.key",
+    )
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def local_ollama_endpoint(cls, value: str) -> str:
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname != "127.0.0.1"
+            or parsed.port != 11434
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("LLM endpoint must be http://127.0.0.1:11434")
+        return "http://127.0.0.1:11434"
+
+    @field_validator("llm_provider")
+    @classmethod
+    def approved_provider(cls, value: str) -> str:
+        if value != "ollama":
+            raise ValueError("Phase 4 supports only the local Ollama provider")
+        return value
+
+    @field_validator("llm_model")
+    @classmethod
+    def approved_model(cls, value: str) -> str:
+        if value != "qwen3.5:4b-q4_K_M":
+            raise ValueError("Phase 4 permits only qwen3.5:4b-q4_K_M")
+        return value
+
+    @field_validator("llm_allow_cloud", "llm_fallback_enabled", "security_allow_external_inference")
+    @classmethod
+    def forbidden_cloud_routes(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("Cloud inference and provider fallback are disabled")
+        return value
+
+    @field_validator("security_local_only")
+    @classmethod
+    def require_local_only(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("DNA Phase 4 requires local-only inference")
+        return value
+
+    @field_validator(
+        "security_allow_arbitrary_commands",
+        "security_allow_source_modification",
+        "security_allow_oracle_modification",
+    )
+    @classmethod
+    def forbidden_permissions(cls, value: bool) -> bool:
+        if value:
+            raise ValueError(
+                "Model-generated commands, source edits and oracle edits are prohibited"
+            )
+        return value
 
     @field_validator("log_level")
     @classmethod
