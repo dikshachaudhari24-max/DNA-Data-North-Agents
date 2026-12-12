@@ -15,6 +15,9 @@ workspaces/*
 reports/*
 !reports/.gitkeep
 build/
+!src/dna/build/
+src/dna/build/*
+!src/dna/build/*.py
 dist/
 *.egg-info/
 *.log
