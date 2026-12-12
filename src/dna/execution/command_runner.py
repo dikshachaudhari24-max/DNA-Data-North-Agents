@@ -1,3 +1,4 @@
+import os
 import subprocess
 import threading
 import time
@@ -30,6 +31,7 @@ class CommandRunner:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 shell=False,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except OSError as exc:
             raise CommandExecutionError(f"Unable to execute {executable}: {exc}") from exc

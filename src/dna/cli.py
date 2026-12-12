@@ -1,7 +1,14 @@
 import argparse
+import asyncio
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+# LangSmith is a transitive LangGraph dependency; tracing must remain local/off.
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
 from dna import __version__
 from dna.core.config import load_settings
@@ -9,6 +16,8 @@ from dna.core.exceptions import DNAError
 from dna.environment.detector import detect_environment
 from dna.intelligence.planner import AIRequirementPlanner
 from dna.llm.gateway import ModelGateway
+from dna.mcp_server.client import DNAClient
+from dna.orchestration.graph import run_agent, verify_checkpoint
 from dna.project.capabilities import QT_TEST_CAPABILITIES
 from dna.project.inspector import inspect_project
 from dna.project.profiler import profile_project
@@ -102,6 +111,22 @@ def _parser() -> argparse.ArgumentParser:
     model_subcommands = model.add_subparsers(dest="action", required=True)
     model_subcommands.add_parser("status")
     model_subcommands.add_parser("test")
+    agent = commands.add_parser("agent", help="Run the stateful local testing workflow")
+    agent_cmds = agent.add_subparsers(dest="action", required=True)
+    agent_cmds.add_parser("doctor")
+    agent_run = agent_cmds.add_parser("run")
+    agent_run.add_argument("--project", type=Path, required=True)
+    agent_run.add_argument("--requirements", type=Path, required=True)
+    agent_run.add_argument("--planner", choices=("auto", "ai", "deterministic"), default="auto")
+    agent_run.add_argument("--module")
+    agent_run.add_argument("--phase")
+    agent_run.add_argument("--mode", choices=("requirements",), default="requirements")
+    agent_status = agent_cmds.add_parser("status")
+    agent_status.add_argument("--run-id", required=True)
+    mcp_cmd = commands.add_parser("mcp", help="Inspect the restricted local MCP service")
+    mcp_sub = mcp_cmd.add_subparsers(dest="action", required=True)
+    mcp_sub.add_parser("tools")
+    mcp_sub.add_parser("test")
     return parser
 
 
@@ -124,6 +149,109 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if status.model_available else 2
             result = AIRequirementPlanner(settings).test_inference()
             print(json.dumps(result, indent=2))
+            return 0
+        if args.command == "agent":
+            if args.action == "doctor":
+                from importlib.metadata import version
+
+                async def discover_tools() -> set[str]:
+                    with tempfile.TemporaryDirectory(prefix="dna-mcp-doctor-") as root:
+                        probe = Path(root)
+                        project = probe / "empty-project"
+                        project.mkdir()
+                        requirements = probe / "requirements.csv"
+                        requirements.write_text("requirement_id,description\n", encoding="utf-8")
+                        run_id = f"agent_{os.urandom(16).hex()}"
+                        async with DNAClient(project, requirements, run_id) as client:
+                            return client.tools
+
+                model = ModelGateway(settings).status().model_dump(mode="json")
+                toolchain = detect_environment(settings)
+                discovered = asyncio.run(discover_tools())
+
+                status = {
+                    "langgraph": version("langgraph"),
+                    "mcp": version("mcp"),
+                    "local_only": settings.security_local_only,
+                    "external_inference": settings.security_allow_external_inference,
+                    "arbitrary_commands": settings.security_allow_arbitrary_commands,
+                    "mcp_tools": sorted(discovered),
+                    "mcp_connection": "verified",
+                    "model_available": model["model_available"],
+                    "qt_qmake_available": any(
+                        item.name == "qmake (Qt framework version)" and item.status == "installed"
+                        for item in toolchain.tools
+                    ),
+                    "checkpoint": "atomic terminal JSON; no active-run replay",
+                }
+                print(json.dumps(status, indent=2))
+                return 0 if model["model_available"] else 2
+            if args.action == "run":
+                result = asyncio.run(
+                    run_agent(
+                        args.project,
+                        args.requirements,
+                        settings,
+                        planner=args.planner,
+                        module=args.module,
+                        phase=args.phase,
+                    )
+                )
+                print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+                return (
+                    1
+                    if result["status"] == "FAIL"
+                    else (3 if result["status"] != "COMPLETED" else 0)
+                )
+            result = verify_checkpoint(settings, args.run_id)
+            print(
+                json.dumps(
+                    {
+                        "run_id": result["run_id"],
+                        "status": result["status"],
+                        "stage": result["stage"],
+                        "checkpoint": "verified",
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        if args.command == "mcp":
+
+            async def exercise_mcp() -> tuple[set[str], dict[str, object] | None]:
+                if args.action == "test":
+                    project = Path("tests/fixtures/qt_greeting_app").resolve()
+                    requirements = Path(
+                        "tests/fixtures/requirements/greeting_natural_language.csv"
+                    ).resolve()
+                else:
+                    temporary = tempfile.TemporaryDirectory(prefix="dna-mcp-tools-")
+                    project = Path(temporary.name) / "empty-project"
+                    project.mkdir()
+                    requirements = Path(temporary.name) / "requirements.csv"
+                    requirements.write_text("requirement_id,description\n", encoding="utf-8")
+                run_id = f"agent_{os.urandom(16).hex()}"
+                async with DNAClient(project, requirements, run_id) as client:
+                    mcp_inventory = (
+                        await client.call("inspect_application", {"run_id": run_id})
+                        if args.action == "test"
+                        else None
+                    )
+                    found_tools = client.tools
+                if args.action != "test":
+                    temporary.cleanup()
+                return found_tools, mcp_inventory
+
+            tools, mcp_inventory = asyncio.run(exercise_mcp())
+            mcp_payload: dict[str, object] = {
+                "server": "dna-local-testing",
+                "transport": "stdio",
+                "tools": sorted(tools),
+                "connection": "verified" if args.action == "test" else "discovered",
+            }
+            if mcp_inventory is not None:
+                mcp_payload["inspection_classification"] = mcp_inventory.get("classification")
+            print(json.dumps(mcp_payload, indent=2))
             return 0
         if args.command == "profile":
             profile_data = profile_project(args.project, args.override)
@@ -287,9 +415,11 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"{group}: {', '.join(files)}")
             return 0
         if args.command == "widgets":
-            inventory = inspect_project(args.project, settings.inspection_exclusions)
+            inspected_project = inspect_project(args.project, settings.inspection_exclusions)
             widgets = [
-                w for ui in inventory.files["ui"] for w in parse_ui(args.project / ui).widgets
+                w
+                for ui in inspected_project.files["ui"]
+                for w in parse_ui(args.project / ui).widgets
             ]
             widget_data = [
                 {

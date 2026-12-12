@@ -44,9 +44,15 @@ The core engine consumes a validated, application-independent JSON plan. A share
 - [Phase 2 implementation and known limits](docs/phase_02.md)
 - [Phase 3 requirement processing and verification](docs/phase_03.md)
 - [Phase 4 local intelligence implementation and limitations](docs/phase_04.md)
+- [Phase 5 orchestration implementation and limitations](docs/phase_05.md)
+- [Phase 6 request service, security boundaries, and limitations](docs/phase_06.md)
+- [LangGraph orchestration model](docs/orchestration.md)
+- [Restricted local MCP tool contracts](docs/mcp_tool_contracts.md)
 - [Local model configuration](docs/local_model_configuration.md)
 - [Local security policy](docs/local_security_policy.md)
 - [Requirement CSV format](docs/requirement_format.md)
 - [Architecture](docs/architecture.md)
 
 The previous Phase 3 baseline passed 118 tests at 87.33% coverage. The Phase 4 complete regression passed 127 tests, including 14 real Qt cases, at 85.10% coverage. Genuine Qwen-generated plans passed on a temperature-conversion app and a previously unseen greeting app; a deliberately defective greeting app failed against the independent oracle. See [Phase 4](docs/phase_04.md) for evidence and remaining limitations.
+
+Phase 6 adds a typed single-request analysis and testing service, static evidence-linked planning, trust-gated native execution, per-session operation records, and bounded recovery primitives. It remains partially implemented: see [Phase 6](docs/phase_06.md), especially the unresolved Phase 5 MCP child toolchain stall and supported adapter limits.

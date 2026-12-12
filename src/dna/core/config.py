@@ -46,6 +46,17 @@ class Settings(BaseSettings):
     llm_keep_alive: str = "5m"
     llm_allow_cloud: bool = False
     llm_fallback_enabled: bool = False
+    agent_orchestrator: str = "langgraph"
+    mcp_enabled: bool = True
+    mcp_transport: str = "stdio"
+    agent_max_gui_workers: int = Field(default=1, ge=1, le=1)
+    agent_checkpoint_enabled: bool = True
+    agent_event_streaming_enabled: bool = True
+    recovery_max_attempts_per_error: int = Field(default=2, ge=0, le=2)
+    recovery_max_ai_diagnostic_calls_per_error: int = Field(default=1, ge=0, le=1)
+    recovery_max_repairs_per_error: int = Field(default=1, ge=0, le=1)
+    recovery_max_attempts_per_run: int = Field(default=10, ge=0, le=10)
+    security_allow_remote_mcp: bool = False
     security_local_only: bool = True
     security_allow_external_inference: bool = False
     security_allow_arbitrary_commands: bool = False
@@ -121,6 +132,27 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Model-generated commands, source edits and oracle edits are prohibited"
             )
+        return value
+
+    @field_validator("agent_orchestrator")
+    @classmethod
+    def supported_orchestrator(cls, value: str) -> str:
+        if value != "langgraph":
+            raise ValueError("Phase 5 supports only LangGraph orchestration")
+        return value
+
+    @field_validator("mcp_transport")
+    @classmethod
+    def local_mcp_transport(cls, value: str) -> str:
+        if value != "stdio":
+            raise ValueError("Phase 5 supports only local stdio MCP")
+        return value
+
+    @field_validator("security_allow_remote_mcp")
+    @classmethod
+    def forbid_remote_mcp(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("Remote MCP servers are prohibited")
         return value
 
     @field_validator("log_level")

@@ -31,7 +31,13 @@ def _probe(
         )
     try:
         result = subprocess.run(
-            [path, *args], capture_output=True, text=True, timeout=5, check=False, shell=False
+            [path, *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            shell=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         output = (result.stdout + result.stderr).strip()
         match = re.search(r"\d+(?:\.\d+){1,3}", output)

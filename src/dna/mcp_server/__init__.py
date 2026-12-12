@@ -1,0 +1,1 @@
+"""Restricted local MCP service."""
