@@ -50,6 +50,19 @@ class _ExtendedLimitInformation(ctypes.Structure):
     ]
 
 
+class _BasicAccountingInformation(ctypes.Structure):
+    _fields_ = [
+        ("total_user_time", ctypes.c_longlong),
+        ("total_kernel_time", ctypes.c_longlong),
+        ("this_period_user_time", ctypes.c_longlong),
+        ("this_period_kernel_time", ctypes.c_longlong),
+        ("total_page_fault_count", ctypes.c_ulong),
+        ("total_processes", ctypes.c_ulong),
+        ("active_processes", ctypes.c_ulong),
+        ("total_terminated_processes", ctypes.c_ulong),
+    ]
+
+
 class _WindowsProcessJob:
     """Own and bound the launched command tree without touching unrelated processes."""
 
@@ -65,6 +78,14 @@ class _WindowsProcessJob:
             wintypes.DWORD,
         ]
         self._kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        self._kernel32.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            wintypes.INT,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        self._kernel32.QueryInformationJobObject.restype = wintypes.BOOL
         self._kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         self._kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
         self._kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
@@ -104,6 +125,29 @@ class _WindowsProcessJob:
     def terminate(self) -> None:
         if self._handle:
             self._kernel32.TerminateJobObject(self._handle, 1)
+
+    def wait_empty(self, timeout_seconds: float) -> bool:
+        """Wait a bounded interval for every process owned by this job to exit."""
+        deadline = time.monotonic() + max(0, timeout_seconds)
+        while self._handle:
+            accounting = _BasicAccountingInformation()
+            returned = wintypes.DWORD()
+            if not self._kernel32.QueryInformationJobObject(
+                self._handle,
+                1,
+                ctypes.byref(accounting),
+                ctypes.sizeof(accounting),
+                ctypes.byref(returned),
+            ):
+                return False
+            if accounting.active_processes == 0:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            wait_ms = max(1, min(int(remaining * 1000), 25))
+            self._kernel32.WaitForSingleObject(self._handle, wait_ms)
+        return True
 
     def close(self) -> None:
         if self._handle:
@@ -219,10 +263,12 @@ class CommandRunner:
             except (OSError, ValueError):
                 return
 
-        def stop_and_join() -> tuple[bool, bool]:
+        def stop_and_join() -> tuple[bool, bool, bool]:
+            process_tree_exited = True
             try:
                 if job is not None:
                     job.terminate()
+                    process_tree_exited = job.wait_empty(3)
                 else:
                     process.kill()
             except (OSError, AttributeError):
@@ -248,7 +294,7 @@ class CommandRunner:
             if readers_exited:
                 stdout_stream.close()
                 stderr_stream.close()
-            return process_exited, readers_exited
+            return process_exited, readers_exited, process_tree_exited
 
         readers = [
             threading.Thread(target=drain, args=(stdout_stream, stdout), daemon=True),
@@ -259,12 +305,15 @@ class CommandRunner:
         try:
             returncode = process.wait(timeout=self.timeout)
             remaining = max(0.0, self.timeout - (time.monotonic() - start))
+            if job is not None and not job.wait_empty(remaining):
+                raise subprocess.TimeoutExpired(argv, self.timeout)
+            remaining = max(0.0, self.timeout - (time.monotonic() - start))
             for reader in readers:
                 reader.join(timeout=remaining)
             if any(reader.is_alive() for reader in readers):
                 raise subprocess.TimeoutExpired(argv, self.timeout)
         except subprocess.TimeoutExpired as exc:
-            process_exited, readers_exited = stop_and_join()
+            process_exited, readers_exited, process_tree_exited = stop_and_join()
             timeout_error = CommandTimeoutError(
                 f"Command timed out after {self.timeout}s: {executable}",
                 stdout.decode(errors="replace"),
@@ -272,6 +321,7 @@ class CommandRunner:
                 executable=executable,
                 duration_seconds=time.monotonic() - start,
                 process_exited=process_exited,
+                process_tree_exited=process_tree_exited,
                 readers_exited=readers_exited,
             )
             raise timeout_error from exc

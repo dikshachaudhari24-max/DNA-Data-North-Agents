@@ -133,6 +133,10 @@ def _parser() -> argparse.ArgumentParser:
     mcp_sub = mcp_cmd.add_subparsers(dest="action", required=True)
     mcp_sub.add_parser("tools")
     mcp_sub.add_parser("test")
+    dashboard = commands.add_parser("dashboard", help="Open the local DNA testing dashboard")
+    dashboard.add_argument("--host", default="127.0.0.1")
+    dashboard.add_argument("--port", type=int, default=8765)
+    dashboard.add_argument("--no-browser", action="store_true")
     return parser
 
 
@@ -140,6 +144,16 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         settings = load_settings()
+        if args.command == "dashboard":
+            from dna.dashboard.server import serve_dashboard
+
+            serve_dashboard(
+                settings,
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_browser,
+            )
+            return 0
         if args.command == "doctor":
             environment = detect_environment(settings)
             if args.toolchain_smoke_test and environment.toolchain is not None:

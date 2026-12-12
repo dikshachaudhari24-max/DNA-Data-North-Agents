@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -178,9 +179,37 @@ def create_testing_run(request: TestingRequest, settings: Settings) -> TestingRu
     return output
 
 
-async def execute_testing_run(request: TestingRequest, settings: Settings) -> TestingRunResult:
+async def execute_testing_run(
+    request: TestingRequest,
+    settings: Settings,
+    *,
+    progress_callback: Callable[[dict[str, object]], None] | None = None,
+) -> TestingRunResult:
     """Run one authorized request; unsupported modes stay visible and never pass."""
-    analysis, roadmap, requirements, selected_modules = prepare_testing_run(request, settings)
+    try:
+        analysis, roadmap, requirements, selected_modules = prepare_testing_run(request, settings)
+    except Exception as exc:
+        try:
+            existing = _read_run(settings, request.session_id)
+        except FileNotFoundError:
+            raise
+        if existing.get("status") != "NOT_RUN":
+            raise
+        message = f"Testing request preflight failed ({type(exc).__name__}): {exc}"
+        existing["status"] = "ERROR"
+        existing["diagnostics"] = [*existing.get("diagnostics", []), message]
+        existing["events"] = [
+            *existing.get("events", []),
+            make_event(
+                request.session_id,
+                "PREFLIGHT_FAILED",
+                "preflight",
+                message,
+                status="failed",
+            ),
+        ]
+        _atomic_json(Path(str(existing["artifact"])), existing)
+        return TestingRunResult.model_validate(existing)
     workspace_root = ensure_within(
         settings.workspace_dir.resolve(), settings.workspace_dir.resolve()
     )
@@ -335,13 +364,37 @@ async def execute_testing_run(request: TestingRequest, settings: Settings) -> Te
             )
             _atomic_json(session_file, journal.model_dump(mode="json"))
             _active_sessions.add(request.session_id)
+
+            def persist_progress(item: dict[str, object]) -> None:
+                event_id = str(item.get("event_id", ""))
+                if event_id and any(
+                    str(existing.get("event_id", "")) == event_id for existing in events
+                ):
+                    return
+                events.append(dict(item))
+                running = journal.model_copy(update={"events": tuple(events)})
+                try:
+                    _atomic_json(session_file, running.model_dump(mode="json"))
+                except OSError:
+                    pass
+                if progress_callback is not None:
+                    try:
+                        progress_callback(dict(item))
+                    except Exception:
+                        pass
+
             try:
+                run_kwargs: dict[str, Any] = {
+                    "planner": "auto",
+                    "module": selected_modules[0] if selected_modules else None,
+                }
+                if progress_callback is not None:
+                    run_kwargs["progress_callback"] = persist_progress
                 execution_result = await run_agent(
                     analysis.root,
                     execution_requirements,
                     settings,
-                    planner="auto",
-                    module=selected_modules[0] if selected_modules else None,
+                    **run_kwargs,
                 )
             except asyncio.CancelledError:
                 operations[-1] = operations[-1].model_copy(
@@ -442,8 +495,14 @@ async def execute_testing_run(request: TestingRequest, settings: Settings) -> Te
             diagnostics.extend(str(item) for item in execution_result.get("diagnostics", []))
             if execution_result.get("error"):
                 diagnostics.append(str(execution_result["error"]))
+            existing_event_ids = {
+                str(item.get("event_id", "")) for item in events if item.get("event_id")
+            }
             events.extend(
-                dict(item) for item in execution_result.get("events", []) if isinstance(item, dict)
+                dict(item)
+                for item in execution_result.get("events", [])
+                if isinstance(item, dict)
+                and str(item.get("event_id", "")) not in existing_event_ids
             )
         for req_id in sorted(blocked_ids):
             requirement_results.append(

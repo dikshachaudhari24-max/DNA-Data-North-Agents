@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
@@ -301,6 +302,7 @@ async def run_agent(
     planner: PlannerMode = "auto",
     module: str | None = None,
     phase: str | None = None,
+    progress_callback: Callable[[dict[str, object]], None] | None = None,
 ) -> AgentRun:
     """Run the supported graph through one persistent, run-authorized MCP client."""
     if planner not in {"auto", "ai", "deterministic"}:
@@ -335,10 +337,29 @@ async def run_agent(
     result: dict[str, Any] = cast(dict[str, Any], state)
     cancelled = False
     outer_timeout = settings.agent_run_timeout_seconds + settings.mcp_cleanup_timeout_seconds
+    published_event_ids: set[str] = set()
+
+    def publish_progress(items: object) -> None:
+        if progress_callback is None or not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            event_id = str(item.get("event_id", ""))
+            if not event_id or event_id in published_event_ids:
+                continue
+            published_event_ids.add(event_id)
+            try:
+                progress_callback(cast(dict[str, object], item))
+            except Exception:
+                # A dashboard write must not interrupt or replay native testing.
+                continue
+
     try:
         async with asyncio.timeout(outer_timeout):
             async with client:
                 state["events"] = [*state["events"], *drain_client_events()]
+                publish_progress(state["events"])
                 graph = build_graph(settings, client)
                 state["stage"] = "preflight"
                 config = {"configurable": {"thread_id": run_id}, "recursion_limit": 12}
@@ -346,8 +367,10 @@ async def run_agent(
                 if settings.agent_event_streaming_enabled:
                     async for value in graph.astream(state, config=config, stream_mode="values"):
                         result = value
+                        publish_progress(value.get("events"))
                 else:
                     result = await graph.ainvoke(state, config=config)
+                    publish_progress(result.get("events"))
     except asyncio.CancelledError:
         cancelled = True
         unknown = current_client_stage() == "mcp_call:execute_requirement_batch"
@@ -430,6 +453,7 @@ async def run_agent(
         *cast(list[dict[str, object]], result.get("events", [])),
         *drain_client_events(),
     ]
+    publish_progress(result.get("events"))
     if any(
         item.get("type") == "MCP_CLEANUP_FAILED"
         for item in cast(list[dict[str, object]], result.get("events", []))

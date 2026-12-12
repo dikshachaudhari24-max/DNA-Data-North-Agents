@@ -21,8 +21,10 @@ or stdio framing stall.
 The Windows runner now creates a kill-on-close Job Object, starts the command
 suspended, assigns it to the job, and resumes it only after assignment. Job
 creation or assignment failure fails closed. Successful calls wait for bounded
-pipe EOF; timeouts terminate the owned job tree, wait for the direct child, and
-cancel remaining synchronous pipe reads without blocking on stream close.
+pipe EOF and zero active job processes; timeouts terminate the owned job tree,
+wait a bounded interval for the tree and direct child, and cancel remaining
+synchronous pipe reads without blocking on stream close. Timeout diagnostics
+record whether the direct process, owned process tree, and pipe readers exited.
 `stdin` is `DEVNULL`, arguments remain list-based, and no shell is used.
 
 ## Lifecycle and accounting changes

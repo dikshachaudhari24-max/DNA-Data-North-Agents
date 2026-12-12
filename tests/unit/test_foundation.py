@@ -109,14 +109,17 @@ def test_command_runner_timeout_terminates_owned_descendant_tree(tmp_path: Path)
         CommandRunner(timeout=0.5).run(sys.executable, ["-c", parent_code])
     assert time.monotonic() - started < 5
     assert error.value.process_exited is True
+    assert error.value.process_tree_exited is True
     assert error.value.readers_exited is True
     child_pid = int(child_pid_path.read_text(encoding="utf-8"))
     import ctypes
 
-    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, child_pid)
+    handle = ctypes.windll.kernel32.OpenProcess(0x101000, False, child_pid)
     if handle:
+        process_state = ctypes.windll.kernel32.WaitForSingleObject(handle, 0)
         ctypes.windll.kernel32.CloseHandle(handle)
-        raise AssertionError("Descendant of the timed-out command remained alive")
+        if process_state == 0x102:  # WAIT_TIMEOUT
+            raise AssertionError("Descendant of the timed-out command remained alive")
 
 
 def test_command_runner_reports_abnormal_child_exit() -> None:

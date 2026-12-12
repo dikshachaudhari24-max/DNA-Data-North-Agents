@@ -43,6 +43,7 @@ class CommandTimeoutError(CommandExecutionError):
         executable: str | None = None,
         duration_seconds: float | None = None,
         process_exited: bool | None = None,
+        process_tree_exited: bool | None = None,
         readers_exited: bool | None = None,
     ) -> None:
         super().__init__(message, executable=executable)
@@ -50,6 +51,7 @@ class CommandTimeoutError(CommandExecutionError):
         self.stderr = stderr
         self.duration_seconds = duration_seconds
         self.process_exited = process_exited
+        self.process_tree_exited = process_tree_exited
         self.readers_exited = readers_exited
 
 

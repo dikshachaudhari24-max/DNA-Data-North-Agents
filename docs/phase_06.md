@@ -12,13 +12,13 @@ An operation journal is atomically persisted before a native batch starts. Dupli
 
 Analysis extends the existing project inspector, inventory profiler, and `.ui` parser. It records project files, statically declared widgets, signal/slot connections, source-folder modules, build family, dependency hints, and static evidence for possible external resources. Runtime-created widgets are not discovered by this phase's request service. Resource availability is never probed. Static resource matches are uncertain evidence, not proof of hardware presence. Affected requirements can be blocked while independent software requirements continue.
 
-Verified native execution remains limited to the existing Windows Qt 5 Widgets, qmake, and MinGW path. Qt Quick/QML execution, CMake and MSVC adapters, imported qmake `.pri` projects, multi-module execution in one backend request, and dynamic test-plan generation without an independent oracle are unsupported. The backend service is callable from Python; no complete dashboard or public HTTP API is supplied.
+Verified native execution remains limited to the existing Windows Qt 5 Widgets, qmake, and MinGW path. Qt Quick/QML execution, CMake and MSVC adapters, imported qmake `.pri` projects, multi-module execution in one backend request, and dynamic test-plan generation without an independent oracle are unsupported. The local browser dashboard reuses the Python service; it is not a public HTTP API. See [dashboard guide](dashboard.md) for run and support details.
 
-## Security and known integration blocker
+## Security and execution boundary
 
 The local workspace is not a process sandbox. A trusted application executes with DNA's operating-system privileges. Remote MCP, cloud inference, arbitrary generated commands, source edits, oracle edits, and unapproved external effects remain disabled. The prompt is not allowed to change these policies.
 
-Phase 5's graph-to-MCP batch path previously stalled inside the Windows MCP child at the initial `git --version` toolchain probe, before Qt build/test. The attempted no-console subprocess setting did not resolve that observed stall. The Phase 6 service calls the existing graph path and therefore cannot claim a completed end-to-end Phase 6 run until that integration defect is resolved and verified. There is no recovery loop around an unknown native operation.
+The graph-to-MCP Git probe hang and process-tree pipe wait were diagnosed and fixed in [Phase 6B Task 04](phase_06b_task_04.md), then verified with a real Qt fixture run. There is no recovery loop around an unknown native operation.
 
 ## Verification
 

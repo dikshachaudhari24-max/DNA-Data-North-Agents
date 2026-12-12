@@ -36,6 +36,8 @@ python -m dna test --project <qt-project> --plan <plan.json> --module authentica
 
 Other commands include `dna capabilities`, `dna adapters list`, `dna suites list`, and `dna report --run-id <run-id>`. The default native suite registry is empty; the two-button and calculator native suites are validation fixtures only. See [Windows setup](docs/setup.md) for toolchain configuration.
 
+Start the local browser UI with `python -m dna dashboard`. It uses DNA's existing testing service and stays bound to loopback; see [the dashboard guide](docs/dashboard.md) for setup and adapter limits.
+
 ## Architecture and verification
 
 The core engine consumes a validated, application-independent JSON plan. A shared Qt Test runtime harness reads the plan at execution time, discovers widgets by runtime selectors, dispatches registered actions, evaluates fixed assertions, and emits Qt XML observations. Only a small profile-based application factory is generated in the isolated workspace. The adapter snapshots supported sources, builds one test executable for the plan, and runs its data-driven scenarios through that same executable.
