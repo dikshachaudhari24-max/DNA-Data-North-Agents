@@ -1,12 +1,14 @@
 import re
 
-
 _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("missing_source", ("No such file or directory", "Cannot open source file", "No rule to make target")),
+    (
+        "missing_source",
+        ("No such file or directory", "Cannot open source file", "No rule to make target"),
+    ),
     ("moc_failure", ("moc.exe: error", "moc: error", "moc failed")),
     ("uic_failure", ("uic.exe: error", "uic: error", "File '<stdin>' is not valid")),
     ("rcc_failure", ("rcc.exe: error", "rcc: error", "RCC: Error")),
-    ("missing_qt_module", ("Unknown module(s) in QT", "module \".*\" is not installed")),
+    ("missing_qt_module", ("Unknown module(s) in QT", 'module ".*" is not installed')),
     ("duplicate_main", ("multiple definition of `main'", "multiple definition of `WinMain'")),
     ("linker_error", ("undefined reference", "collect2.exe: error", "ld returned")),
     ("compiler_error", ("error: ", "fatal error:")),

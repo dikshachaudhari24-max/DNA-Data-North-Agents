@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 from dna.build.diagnostics import classify_build_failure
@@ -6,6 +5,7 @@ from dna.build.mingw_adapter import tool_environment
 from dna.core.config import Settings
 from dna.core.exceptions import CommandExecutionError, CommandTimeoutError
 from dna.environment.detector import detect_environment
+from dna.environment.models import QtToolchain
 from dna.execution.command_runner import CommandRunner
 from dna.security.path_guard import ensure_within
 from dna.testing.models import BuildResult, BuildStatus
@@ -18,6 +18,11 @@ class BuildManager:
             timeout=settings.build_timeout_seconds,
             max_output_bytes=settings.max_output_bytes,
         )
+        self._provided_profile: QtToolchain | None = None
+        self.last_profile: QtToolchain | None = None
+
+    def provide_toolchain_profile(self, profile: QtToolchain | None) -> None:
+        self._provided_profile = profile
 
     def build(self, project_file: Path, workspace: Path) -> BuildResult:
         workspace = workspace.resolve(strict=True)
@@ -30,89 +35,39 @@ class BuildManager:
         logs_dir.mkdir(parents=True, exist_ok=True)
         qmake_log = ensure_within(logs_dir / "qmake.log", workspace)
         build_log = ensure_within(logs_dir / "build.log", workspace)
-        report = detect_environment(self.settings)
-        by_name = {tool.name: tool for tool in report.tools}
-        qmake = by_name["qmake (Qt framework version)"]
-        compiler = by_name["g++"]
-        make = by_name["mingw32-make"]
-        missing = [tool.name for tool in (qmake, compiler, make) if tool.status != "installed" or not tool.path]
-        if missing:
+        profile = self._provided_profile
+        self._provided_profile = None
+        if profile is None:
+            profile = detect_environment(self.settings).toolchain
+        self.last_profile = profile
+        if profile is None or profile.validation_status != "validated":
+            details = (
+                "; ".join(profile.diagnostics) if profile else "No validated Qt toolchain profile"
+            )
             return BuildResult(
                 status=BuildStatus.BLOCKED,
-                stage="preflight",
-                working_directory=build_dir,
-                diagnostic_classification="missing_build_tool",
-                stderr=f"Required Qt/MinGW tool unavailable: {', '.join(missing)}",
-                qmake_log=qmake_log,
-                build_log=build_log,
-            )
-        assert qmake.path and compiler.path and make.path
-        qmake_path, compiler_path, make_path = Path(qmake.path), Path(compiler.path), Path(make.path)
-        env = tool_environment(qmake_path, compiler_path, make_path)
-        commands: list[tuple[str, ...]] = []
-        try:
-            spec = self.runner.run(str(qmake_path), ["-query", "QMAKE_XSPEC"], env=env)
-            version = self.runner.run(str(qmake_path), ["-query", "QT_VERSION"], env=env)
-        except CommandTimeoutError as exc:
-            return BuildResult(
-                status=BuildStatus.BLOCKED,
-                stage="preflight",
-                working_directory=build_dir,
-                diagnostic_classification="build_timeout",
-                stderr=str(exc),
-                qmake_log=qmake_log,
-                build_log=build_log,
-            )
-        except CommandExecutionError as exc:
-            return BuildResult(
-                status=BuildStatus.BLOCKED,
-                stage="preflight",
-                working_directory=build_dir,
-                diagnostic_classification="qt_toolchain_query_failed",
-                stderr=str(exc),
-                qmake_log=qmake_log,
-                build_log=build_log,
-            )
-        commands.extend(
-            (
-                (str(qmake_path), "-query", "QMAKE_XSPEC"),
-                (str(qmake_path), "-query", "QT_VERSION"),
-            )
-        )
-        qt_kit = qmake_path.parent.parent.name.lower()
-        compiler_kit = compiler_path.parent.parent.name.lower()
-        make_kit = make_path.parent.parent.name.lower()
-        qt_match = re.search(r"mingw(\d+)_64", qt_kit)
-        compiler_match = re.search(r"mingw(\d+)_64", compiler_kit)
-        compatible_mingw = bool(
-            qt_match
-            and compiler_match
-            and (
-                qt_match.group(1) == compiler_match.group(1)
-                or (
-                    compiler_match.group(1).startswith(qt_match.group(1))
-                    and len(compiler_match.group(1)) == len(qt_match.group(1)) + 1
-                )
-            )
-            and compiler_kit == make_kit
-        )
-        if (
-            spec.returncode
-            or version.returncode
-            or not spec.stdout.strip().lower().endswith("g++")
-            or not version.stdout.strip().startswith("5.")
-            or not compatible_mingw
-        ):
-            return BuildResult(
-                status=BuildStatus.BLOCKED,
-                stage="preflight",
+                stage="toolchain_validation",
                 working_directory=build_dir,
                 diagnostic_classification="incompatible_toolchain",
-                stdout=spec.stdout,
-                stderr=spec.stderr or f"qmake reports unsupported compiler spec {spec.stdout.strip()!r}",
+                stderr=f"Qt/MinGW toolchain is not validated: {details}",
                 qmake_log=qmake_log,
                 build_log=build_log,
             )
+        if not profile.qmake_path or not profile.compiler_path or not profile.make_path:
+            return BuildResult(
+                status=BuildStatus.BLOCKED,
+                stage="toolchain_validation",
+                working_directory=build_dir,
+                diagnostic_classification="missing_build_tool",
+                stderr="Validated toolchain profile is missing a required executable path",
+                qmake_log=qmake_log,
+                build_log=build_log,
+            )
+        qmake_path = Path(profile.qmake_path)
+        compiler_path = Path(profile.compiler_path)
+        make_path = Path(profile.make_path)
+        env = tool_environment(qmake_path, compiler_path, make_path)
+        commands: list[tuple[str, ...]] = []
         commands.append((str(qmake_path), str(project_file), "-o", "Makefile"))
         try:
             configured = self.runner.run(

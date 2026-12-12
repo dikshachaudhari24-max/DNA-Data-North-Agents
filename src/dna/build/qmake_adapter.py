@@ -1,6 +1,6 @@
-from pathlib import Path
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from dna.core.exceptions import PathValidationError
 from dna.project.models import ProjectInventory
@@ -15,7 +15,9 @@ class SafeBuildOptions:
     cxx_standard: int
 
 
-def read_safe_build_options(project: Path, inventory: ProjectInventory, suite: LoadedSuite) -> SafeBuildOptions:
+def read_safe_build_options(
+    project: Path, inventory: ProjectInventory, suite: LoadedSuite
+) -> SafeBuildOptions:
     if len(inventory.files["pro"]) != 1:
         raise PathValidationError("Supported qmake projects must contain exactly one .pro file")
     pro_path = project / inventory.files["pro"][0]
@@ -46,15 +48,20 @@ def read_safe_build_options(project: Path, inventory: ProjectInventory, suite: L
         define_match = re.match(r"DEFINES\s*\+=\s*(.+)$", line)
         if define_match:
             values = define_match.group(1).split()
-            if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_./+-]+)?", item) for item in values):
-                raise PathValidationError("Unsupported or unsafe preprocessor definition in .pro file")
+            if not all(
+                re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_./+-]+)?", item)
+                for item in values
+            ):
+                raise PathValidationError(
+                    "Unsupported or unsafe preprocessor definition in .pro file"
+                )
             defines.update(values)
         standard_match = re.search(r"\bc\+\+(11|14|17|20)\b", line)
         if standard_match:
             cxx_standard = max(cxx_standard, int(standard_match.group(1)))
         if re.match(r"INCLUDEPATH\s*\+?=", line):
             include_values = line.split("=", 1)[1].split()
-            if any(value.strip('"\'') not in {".", "$$PWD", "${PWD}"} for value in include_values):
+            if any(value.strip("\"'") not in {".", "$$PWD", "${PWD}"} for value in include_values):
                 raise PathValidationError(
                     "External/custom INCLUDEPATH entries are outside the supported qmake subset"
                 )

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     workspace_dir: Path = Path("workspaces")
     report_dir: Path = Path("reports")
     qt_installation: Path | None = None
+    qt_kit_metadata: Path | None = None
     qmake_path: Path | None = None
     compiler_path: Path | None = None
     make_path: Path | None = None

@@ -8,6 +8,7 @@ from dna.build.qmake_adapter import prepare_qmake_project, read_safe_build_optio
 from dna.core.config import Settings
 from dna.core.exceptions import CommandExecutionError, CommandTimeoutError, ProjectInspectionError
 from dna.environment.detector import detect_environment
+from dna.environment.models import QtToolchain
 from dna.execution.command_runner import CommandRunner
 from dna.project.models import ProjectInventory
 from dna.results.qt_xml_parser import parse_qt_xml
@@ -27,6 +28,12 @@ class QtTestAdapter(TestingAdapter):
             max_output_bytes=settings.max_output_bytes,
         )
         self.build_manager = BuildManager(settings)
+        self._toolchain_profile: QtToolchain | None = None
+
+    def set_toolchain_profile(self, profile: QtToolchain | None) -> None:
+        """Reuse one validated profile across a test run's build and execute stages."""
+        self._toolchain_profile = profile
+        self.build_manager.provide_toolchain_profile(profile)
 
     def validate_compatibility(self, inventory: ProjectInventory, suite: TestSuite) -> None:
         if suite.adapter != self.adapter_id or suite.framework != "QtWidgets":
@@ -121,7 +128,9 @@ class QtTestAdapter(TestingAdapter):
         return prepare_qmake_project(snapshot, inventory, suite, workspace, options)
 
     def build(self, project_file: Path, workspace: Path) -> BuildResult:
-        return self.build_manager.build(project_file, workspace)
+        result = self.build_manager.build(project_file, workspace)
+        self._toolchain_profile = self.build_manager.last_profile
+        return result
 
     def execute(
         self,
@@ -137,16 +146,21 @@ class QtTestAdapter(TestingAdapter):
             raise CommandExecutionError(
                 f"Test executable is missing or outside this run: {executable}"
             )
-        report = detect_environment(self.settings)
-        by_name = {tool.name: tool for tool in report.tools}
-        qmake, compiler, make = (
-            by_name["qmake (Qt framework version)"],
-            by_name["g++"],
-            by_name["mingw32-make"],
+        profile = self._toolchain_profile
+        if profile is None:
+            profile = detect_environment(self.settings).toolchain
+        if (
+            profile is None
+            or profile.validation_status != "validated"
+            or not profile.qmake_path
+            or not profile.compiler_path
+            or not profile.make_path
+        ):
+            detail = "; ".join(profile.diagnostics) if profile else "No toolchain profile"
+            raise CommandExecutionError(f"Qt/MinGW runtime environment is unavailable: {detail}")
+        env = tool_environment(
+            Path(profile.qmake_path), Path(profile.compiler_path), Path(profile.make_path)
         )
-        if not qmake.path or not compiler.path or not make.path:
-            raise CommandExecutionError("Qt/MinGW runtime environment is unavailable")
-        env = tool_environment(Path(qmake.path), Path(compiler.path), Path(make.path))
         env.update(extra_environment or {})
         result_xml.parent.mkdir(parents=True, exist_ok=True)
         result_xml.unlink(missing_ok=True)

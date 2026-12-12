@@ -19,14 +19,34 @@ class UIParsingError(DNAError):
 
 
 class CommandExecutionError(DNAError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        executable: str | None = None,
+        errno: int | None = None,
+        winerror: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.executable = executable
+        self.errno = errno
+        self.winerror = winerror
 
 
 class CommandTimeoutError(CommandExecutionError):
-    def __init__(self, message: str, stdout: str = "", stderr: str = "") -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        stdout: str = "",
+        stderr: str = "",
+        *,
+        executable: str | None = None,
+        duration_seconds: float | None = None,
+    ) -> None:
+        super().__init__(message, executable=executable)
         self.stdout = stdout
         self.stderr = stderr
+        self.duration_seconds = duration_seconds
 
 
 class WorkspaceError(DNAError):

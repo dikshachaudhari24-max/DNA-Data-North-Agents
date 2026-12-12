@@ -39,8 +39,11 @@ from dna.validation.oracle import oracle_fingerprint
 from dna.workspace.manager import WorkspaceManager
 
 
-def _toolchain(settings: Settings) -> dict[str, str | None]:
+def _toolchain(settings: Settings, adapter: object | None = None) -> dict[str, str | None]:
     report = detect_environment(settings)
+    set_profile = getattr(adapter, "set_toolchain_profile", None)
+    if callable(set_profile):
+        set_profile(report.toolchain)
     tools = {tool.name: tool for tool in report.tools}
     return {
         "git_version": tools["git"].version,
@@ -51,6 +54,7 @@ def _toolchain(settings: Settings) -> dict[str, str | None]:
         "compiler_version": tools["g++"].version,
         "make_path": tools["mingw32-make"].path,
         "make_version": tools["mingw32-make"].version,
+        "validation_status": report.toolchain.validation_status if report.toolchain else None,
     }
 
 
@@ -252,7 +256,7 @@ class TestingEngine:
         run_id = workspace.run_id
         for child in ("application_snapshot", "reports"):
             (workspace.path / child).mkdir(exist_ok=True)
-        toolchain = _toolchain(self.settings)
+        toolchain = _toolchain(self.settings, adapter)
         metadata = {
             "run_id": run_id,
             "project": str(target),

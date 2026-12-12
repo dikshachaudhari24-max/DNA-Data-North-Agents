@@ -14,6 +14,7 @@ from dna import __version__
 from dna.core.config import load_settings
 from dna.core.exceptions import DNAError
 from dna.environment.detector import detect_environment
+from dna.environment.smoke import run_toolchain_smoke_test
 from dna.intelligence.planner import AIRequirementPlanner
 from dna.llm.gateway import ModelGateway
 from dna.mcp_server.client import DNAClient
@@ -39,7 +40,12 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dna", description="Data North Agents")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="Detect local development tools")
+    doctor = commands.add_parser("doctor", help="Detect and validate local development tools")
+    doctor.add_argument(
+        "--toolchain-smoke-test",
+        action="store_true",
+        help="Build and run an isolated Qt Widgets smoke test",
+    )
     profile = commands.add_parser("profile", help="Create a deterministic application profile")
     profile.add_argument("--project", type=Path, required=True)
     profile.add_argument("--override", type=Path)
@@ -135,7 +141,26 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings()
         if args.command == "doctor":
-            report = detect_environment(settings).to_dict()
+            environment = detect_environment(settings)
+            if args.toolchain_smoke_test and environment.toolchain is not None:
+                environment.smoke_test = run_toolchain_smoke_test(environment.toolchain, settings)
+            report = environment.to_dict()
+            if args.toolchain_smoke_test and (
+                environment.smoke_test is None or environment.smoke_test.status != "PASS"
+            ):
+                print(json.dumps(report, indent=2))
+                return 2
+            if environment.toolchain and environment.toolchain.validation_status in {
+                "invalid",
+                "blocked",
+                "timeout",
+                "launch_failed",
+                "execution_failed",
+                "incompatible",
+                "unsupported",
+            }:
+                print(json.dumps(report, indent=2))
+                return 2
             print(json.dumps(report, indent=2))
             return (
                 0
@@ -178,10 +203,15 @@ def main(argv: list[str] | None = None) -> int:
                     "mcp_tools": sorted(discovered),
                     "mcp_connection": "verified",
                     "model_available": model["model_available"],
-                    "qt_qmake_available": any(
-                        item.name == "qmake (Qt framework version)" and item.status == "installed"
-                        for item in toolchain.tools
+                    "qt_qmake_available": bool(
+                        toolchain.toolchain and toolchain.toolchain.validation_status == "validated"
                     ),
+                    "qt_toolchain_status": (
+                        toolchain.toolchain.validation_status if toolchain.toolchain else "unknown"
+                    ),
+                    "native_compilation_verified": False,
+                    "native_runtime_verified": False,
+                    "smoke_test_requested": False,
                     "checkpoint": "atomic terminal JSON; no active-run replay",
                 }
                 print(json.dumps(status, indent=2))
