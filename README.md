@@ -46,6 +46,7 @@ The core engine consumes a validated, application-independent JSON plan. A share
 - [Phase 4 local intelligence implementation and limitations](docs/phase_04.md)
 - [Phase 5 orchestration implementation and limitations](docs/phase_05.md)
 - [Phase 6 request service, security boundaries, and limitations](docs/phase_06.md)
+- [Phase 6B Task 03 Ollama and Qwen verification](docs/phase_06b_task_03.md)
 - [Qt toolchain discovery, validation, and smoke test](docs/qt_toolchain.md)
 - [LangGraph orchestration model](docs/orchestration.md)
 - [Restricted local MCP tool contracts](docs/mcp_tool_contracts.md)

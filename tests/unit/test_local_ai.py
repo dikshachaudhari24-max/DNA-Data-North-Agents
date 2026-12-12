@@ -101,6 +101,10 @@ def test_provider_metadata_is_read_only_and_confirms_loaded_runtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def local_json(url: str, body: dict[str, object] | None = None) -> dict[str, object]:
+        if url.endswith("/api/version"):
+            return {"version": "test"}
+        if url.endswith("/api/tags"):
+            return {"models": [{"name": "qwen3.5:4b-q4_K_M"}]}
         if url.endswith("/api/show"):
             return {
                 "details": {
@@ -135,6 +139,77 @@ def test_provider_metadata_is_read_only_and_confirms_loaded_runtime(
     assert status.loaded_context_length == 2048
     assert status.gpu_memory_bytes == 0
     assert status.runtime_backend == "llamacpp"
+
+
+def test_healthcheck_distinguishes_reachable_server_from_missing_exact_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def local_json(url: str, body: dict[str, object] | None = None) -> dict[str, object]:
+        if url.endswith("/api/version"):
+            return {"version": "test"}
+        if url.endswith("/api/tags"):
+            return {"models": [{"name": "qwen3.5:4b"}]}
+        if url.endswith("/api/ps"):
+            return {"models": []}
+        raise AssertionError(f"Unexpected endpoint: {url}")
+
+    class Client:
+        def list(self) -> SimpleNamespace:
+            return SimpleNamespace(models=[SimpleNamespace(model="qwen3.5:4b")])
+
+    monkeypatch.setattr("dna.llm.providers.ollama._local_json", local_json)
+    status = OllamaProvider(Settings(), client=Client()).healthcheck()
+    assert status.server_available
+    assert status.sdk_available and status.sdk_reachable
+    assert not status.model_available
+    assert not status.exact_model_installed
+    assert not status.model_loaded
+
+
+def test_inference_smoke_test_reports_real_gateway_usage_metrics() -> None:
+    class Provider:
+        def healthcheck(self) -> object:
+            from dna.llm.models import ModelStatus
+
+            return ModelStatus(
+                server_available=True,
+                model_available=True,
+                provider="ollama",
+                endpoint="http://127.0.0.1:11434",
+                configured_model="qwen3.5:4b-q4_K_M",
+                local_only=True,
+                sdk_available=True,
+                sdk_reachable=True,
+                model_loaded=True,
+                configured_context_length=2048,
+            )
+
+        def generate_structured(self, request: ModelRequest) -> ModelResponse:
+            return ModelResponse(
+                request_id=request.request_id,
+                model="qwen3.5:4b-q4_K_M",
+                content='{"ok":true}',
+                complete=True,
+                prompt_tokens=40,
+                output_tokens=10,
+                elapsed_ms=500,
+                total_duration_ns=490_000_000,
+                load_duration_ns=0,
+                prompt_duration_ns=200_000_000,
+                generation_duration_ns=250_000_000,
+            )
+
+    planner = AIRequirementPlanner(
+        Settings(), gateway=ModelGateway(Settings(), provider=Provider())
+    )
+    result = planner.test_inference()
+    assert result["status"] == "PASS"
+    assert result["model_calls"] == 1
+    assert result["schema_valid"] and result["semantic_check"]
+    assert result["total_inference_ms"] == 500
+    assert result["prompt_tokens"] == 40
+    assert result["generated_tokens"] == 10
+    assert result["load_state"] == "warm"
 
 
 def test_provider_rejects_truncated_and_over_budget_responses() -> None:
@@ -266,6 +341,38 @@ def test_candidate_compile_preserves_all_oracle_values_and_uses_known_objects() 
         widgets,
     )
     assert error and "removed" in error
+    duplicated_widgets = [
+        *widgets,
+        SimpleNamespace(object_name="temperatureInput", class_name="QLineEdit"),
+    ]
+    _, error = _compile_candidate(
+        candidate,
+        requirement,
+        tuple(item.assertion_id for item in assertion_models),
+        object_refs,
+        assertion_models,
+        duplicated_widgets,
+    )
+    assert error and "Ambiguous widget" in error
+    missing_argument = candidate.model_copy(
+        update={
+            "steps": (
+                CandidateStep(
+                    action=ActionType.READ_PROPERTY,
+                    target_ref=ref_for_name["convertButton"],
+                ),
+            )
+        }
+    )
+    _, error = _compile_candidate(
+        missing_argument,
+        requirement,
+        tuple(item.assertion_id for item in assertion_models),
+        object_refs,
+        assertion_models,
+        widgets,
+    )
+    assert error and "requires a property" in error
 
 
 def test_ai_planner_compiles_candidate_without_changing_protected_oracle() -> None:

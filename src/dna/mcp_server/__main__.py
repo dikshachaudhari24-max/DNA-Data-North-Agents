@@ -1,8 +1,10 @@
 """Run the DNA stdio MCP server. Protocol output is reserved for MCP."""
 
 import asyncio
+import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -39,6 +41,19 @@ def _context(run_id: str) -> tuple[Path, Path]:
     return project, requirements
 
 
+def _emit_event(stage: str, status: str, message: str) -> None:
+    """Write one bounded, non-sensitive trace event on stderr only."""
+    print(
+        "DNA_EVENT "
+        + json.dumps(
+            {"stage": stage, "status": status, "message": message[:300]},
+            separators=(",", ":"),
+        ),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 @mcp.tool()
 def inspect_application(run_id: str) -> dict[str, object]:
     """Inspect the application approved for the current run."""
@@ -59,14 +74,25 @@ async def execute_requirement_batch(
     if planner not in {"auto", "ai", "deterministic"}:
         raise ValueError("Unsupported planner mode")
     settings = load_settings()
-    report = await asyncio.to_thread(
-        execute_requirements,
-        project,
-        requirements,
-        settings,
-        planner=planner,
-        module=module,
-        phase=phase,
+    _emit_event("batch_execution", "started", "Requirement batch execution started")
+    try:
+        report = await asyncio.to_thread(
+            execute_requirements,
+            project,
+            requirements,
+            settings,
+            planner=planner,
+            module=module,
+            phase=phase,
+            event_callback=_emit_event,
+        )
+    except Exception as exc:
+        _emit_event("batch_execution", "failed", f"Requirement batch failed ({type(exc).__name__})")
+        raise
+    _emit_event(
+        "batch_execution",
+        "completed",
+        f"Requirement batch completed; tests={report.get('generated_tests', 0)}",
     )
     return report
 

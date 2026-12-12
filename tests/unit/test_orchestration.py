@@ -28,6 +28,28 @@ class FakeClient:
         }
 
 
+class FailingInspectionClient(FakeClient):
+    async def call(
+        self, name: str, arguments: dict[str, Any], timeout_seconds: float = 30
+    ) -> dict[str, Any]:
+        self.calls.append((name, arguments))
+        raise TimeoutError("inspection timed out")
+
+
+class UnknownOutcomeClient(FakeClient):
+    async def call(
+        self, name: str, arguments: dict[str, Any], timeout_seconds: float = 30
+    ) -> dict[str, Any]:
+        self.calls.append((name, arguments))
+        if name == "inspect_application":
+            return {"classification": "Qt Widgets", "files": {}}
+        return {
+            "operation_status": "UNKNOWN_OUTCOME",
+            "requirement_results": [],
+            "diagnostics": ["Batch outcome was not reconciled; no replay."],
+        }
+
+
 def test_deterministic_first_for_structured_and_ai_for_prose() -> None:
     structured = load_requirements(ROOT / "fixtures/requirements/temperature_requirements.csv")
     prose = load_requirements(ROOT / "fixtures/requirements/greeting_natural_language.csv")
@@ -73,7 +95,7 @@ def test_langgraph_compiles_streams_and_runs_one_bounded_batch(tmp_path: Path) -
         "execute_requirement_batch",
     ]
     assert client.calls[-1][1]["planner"] == "deterministic"
-    assert len(result["events"]) == 5
+    assert len(result["events"]) == 9
 
 
 def test_functional_failure_is_final_and_not_replanned(tmp_path: Path) -> None:
@@ -100,6 +122,104 @@ def test_functional_failure_is_final_and_not_replanned(tmp_path: Path) -> None:
     assert [name for name, _ in client.calls].count("execute_requirement_batch") == 1
 
 
+def test_inspection_timeout_is_terminal_and_does_not_fabricate_pass(tmp_path: Path) -> None:
+    project = ROOT / "fixtures/qt_temperature_app"
+    requirements = ROOT / "fixtures/requirements/temperature_requirements.csv"
+    client = FailingInspectionClient()
+    graph = build_graph(Settings(workspace_dir=tmp_path), client)  # type: ignore[arg-type]
+    state = {
+        "run_id": "agent_" + "d" * 32,
+        "project": str(project.resolve()),
+        "requirements": str(requirements.resolve()),
+        "workspace": str(tmp_path.resolve()),
+        "module": None,
+        "phase": None,
+        "planner": "auto",
+        "stage": "start",
+        "status": "RUNNING",
+        "events": [],
+    }
+    result = asyncio.run(
+        graph.ainvoke(state, config={"configurable": {"thread_id": state["run_id"]}})
+    )
+    assert result["status"] == "ERROR"
+    assert "inspection" in result["error"]
+    assert [name for name, _ in client.calls] == ["inspect_application"]
+    assert not result.get("report")
+
+
+def test_unknown_batch_outcome_is_not_retried_or_reported_as_pass(tmp_path: Path) -> None:
+    project = ROOT / "fixtures/qt_temperature_app"
+    requirements = ROOT / "fixtures/requirements/temperature_requirements.csv"
+    client = UnknownOutcomeClient()
+    graph = build_graph(Settings(workspace_dir=tmp_path), client)  # type: ignore[arg-type]
+    state = {
+        "run_id": "agent_" + "e" * 32,
+        "project": str(project.resolve()),
+        "requirements": str(requirements.resolve()),
+        "workspace": str(tmp_path.resolve()),
+        "module": None,
+        "phase": None,
+        "planner": "auto",
+        "stage": "start",
+        "status": "RUNNING",
+        "events": [],
+    }
+    result = asyncio.run(
+        graph.ainvoke(state, config={"configurable": {"thread_id": state["run_id"]}})
+    )
+    assert result["status"] == "UNKNOWN_OUTCOME"
+    assert result["report"]["requirement_results"] == []
+    assert [name for name, _ in client.calls].count("execute_requirement_batch") == 1
+
+
+def test_total_graph_timeout_persists_unknown_outcome_without_retry(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import dna.orchestration.graph as orchestration
+
+    class HangingBatchClient(FakeClient):
+        current_stage = "mcp_startup"
+
+        async def __aenter__(self) -> "HangingBatchClient":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        def drain_events(self) -> list[dict[str, object]]:
+            return []
+
+        async def call(
+            self, name: str, arguments: dict[str, Any], timeout_seconds: float = 30
+        ) -> dict[str, Any]:
+            if name == "inspect_application":
+                return await super().call(name, arguments, timeout_seconds)
+            self.calls.append((name, arguments))
+            self.current_stage = "mcp_call:execute_requirement_batch"
+            await asyncio.sleep(1)
+            return {"requirement_results": [{"status": "PASS"}]}
+
+    client = HangingBatchClient()
+    monkeypatch.setattr(orchestration, "DNAClient", lambda *args, **kwargs: client)
+    settings = Settings(
+        workspace_dir=tmp_path,
+        agent_run_timeout_seconds=0.05,
+        mcp_cleanup_timeout_seconds=0.05,
+    )
+    result = asyncio.run(
+        run_agent(
+            ROOT / "fixtures/qt_temperature_app",
+            ROOT / "fixtures/requirements/temperature_requirements.csv",
+            settings,
+        )
+    )
+    assert result["status"] == "UNKNOWN_OUTCOME"
+    assert result["report"]["requirement_results"] == []
+    assert [name for name, _ in client.calls].count("execute_requirement_batch") == 1
+    assert verify_checkpoint(settings, str(result["run_id"]))["status"] == "UNKNOWN_OUTCOME"
+
+
 def test_config_rejects_remote_mcp() -> None:
     from pydantic import ValidationError
 
@@ -121,7 +241,7 @@ def test_agent_run_writes_terminal_checkpoint_and_events(tmp_path: Path, monkeyp
         async def __aexit__(self, *args: Any) -> None:
             return None
 
-    monkeypatch.setattr(orchestration, "DNAClient", lambda *args: ConnectedFake())
+    monkeypatch.setattr(orchestration, "DNAClient", lambda *args, **kwargs: ConnectedFake())
     settings = Settings(workspace_dir=tmp_path)
     result = asyncio.run(
         run_agent(
@@ -131,7 +251,7 @@ def test_agent_run_writes_terminal_checkpoint_and_events(tmp_path: Path, monkeyp
         )
     )
     assert result["status"] == "COMPLETED"
-    assert len(result["events"]) == 6
+    assert len(result["events"]) >= 10
     assert Path(str(result["checkpoint"])).is_file()
     assert verify_checkpoint(settings, str(result["run_id"]))["status"] == "COMPLETED"
 
@@ -148,7 +268,7 @@ def test_agent_run_honors_disabled_checkpoint_and_event_stream(
         async def __aexit__(self, *args: Any) -> None:
             return None
 
-    monkeypatch.setattr(orchestration, "DNAClient", lambda *args: ConnectedFake())
+    monkeypatch.setattr(orchestration, "DNAClient", lambda *args, **kwargs: ConnectedFake())
     settings = Settings(
         workspace_dir=tmp_path,
         agent_checkpoint_enabled=False,

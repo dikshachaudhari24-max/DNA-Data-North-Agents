@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -39,13 +40,19 @@ from dna.validation.oracle import oracle_fingerprint
 from dna.workspace.manager import WorkspaceManager
 
 
-def _toolchain(settings: Settings, adapter: object | None = None) -> dict[str, str | None]:
-    report = detect_environment(settings)
+def _toolchain(
+    settings: Settings,
+    adapter: object | None = None,
+    event_callback: Callable[[str, str, str], None] | None = None,
+) -> dict[str, str | None]:
+    if event_callback:
+        event_callback("toolchain_check", "started", "Git and Qt toolchain discovery started")
+    report = detect_environment(settings, event_callback=event_callback)
     set_profile = getattr(adapter, "set_toolchain_profile", None)
     if callable(set_profile):
         set_profile(report.toolchain)
     tools = {tool.name: tool for tool in report.tools}
-    return {
+    result = {
         "git_version": tools["git"].version,
         "qmake_path": tools["qmake (Qt framework version)"].path,
         "qt_version": tools["qmake (Qt framework version)"].version,
@@ -56,6 +63,16 @@ def _toolchain(settings: Settings, adapter: object | None = None) -> dict[str, s
         "make_version": tools["mingw32-make"].version,
         "validation_status": report.toolchain.validation_status if report.toolchain else None,
     }
+    if event_callback:
+        git = tools["git"]
+        qmake = tools["qmake (Qt framework version)"]
+        event_callback(
+            "toolchain_check",
+            "completed",
+            f"Toolchain check finished: git={git.status}, qmake={qmake.status}, "
+            f"validation={result['validation_status']}",
+        )
+    return result
 
 
 def _blocked(
@@ -80,11 +97,13 @@ class TestingEngine:
         self,
         settings: Settings | None = None,
         adapters: AdapterRegistry | None = None,
+        event_callback: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self.settings = settings or Settings()
         self.registry = self.settings.test_suite_dir
         self.workspace_manager = WorkspaceManager(self.settings.workspace_dir)
         self.adapters = adapters or AdapterRegistry()
+        self.event_callback = event_callback
         if adapters is None:
             self.adapters.register(QtTestAdapter(self.settings))
 
@@ -256,7 +275,7 @@ class TestingEngine:
         run_id = workspace.run_id
         for child in ("application_snapshot", "reports"):
             (workspace.path / child).mkdir(exist_ok=True)
-        toolchain = _toolchain(self.settings, adapter)
+        toolchain = _toolchain(self.settings, adapter, self.event_callback)
         metadata = {
             "run_id": run_id,
             "project": str(target),
@@ -306,7 +325,16 @@ class TestingEngine:
                     "Trusted test source copy does not match the registered suite"
                 )
 
+            if self.event_callback:
+                self.event_callback("build", "started", "qmake and MinGW build started")
             build = adapter.build(project_file, workspace.path)
+            if self.event_callback:
+                self.event_callback(
+                    "build",
+                    "completed" if build.status == BuildStatus.SUCCESS else "failed",
+                    f"Build status={build.status.value}; stage={build.stage}; "
+                    f"duration_ms={(build.duration_seconds or 0) * 1000:.1f}",
+                )
             if build.status != BuildStatus.SUCCESS or build.executable is None:
                 reason = (
                     f"Build {build.status.value} during {build.stage}: "
@@ -321,7 +349,11 @@ class TestingEngine:
                 )
             else:
                 xml_path = workspace.path / "results" / "qt-test-results.xml"
+                execution_code = -1
+                execution_duration = 0.0
                 try:
+                    if self.event_callback:
+                        self.event_callback("qt_test", "started", "Qt Test execution started")
                     execute_options = (
                         {
                             "extra_environment": {
@@ -350,6 +382,13 @@ class TestingEngine:
                     stdout, stderr = "", str(exc)
                     execution_status = "error"
                     diagnostics.append(str(exc))
+                if self.event_callback:
+                    self.event_callback(
+                        "qt_test",
+                        "completed" if execution_status == "completed" else "failed",
+                        f"Qt Test process status={execution_status}; exit={execution_code}; "
+                        f"duration_ms={(execution_duration or 0) * 1000:.1f}",
+                    )
                 (workspace.path / "logs" / "qt-test.stdout.log").write_text(
                     stdout, encoding="utf-8"
                 )
@@ -357,6 +396,10 @@ class TestingEngine:
                     stderr, encoding="utf-8"
                 )
                 parse_error = None
+                if self.event_callback:
+                    self.event_callback(
+                        "result_parsing", "started", "Qt Test result parsing started"
+                    )
                 if xml_path.is_file():
                     try:
                         parsed = adapter.parse(xml_path, suite.manifest, stdout, stderr)
@@ -400,6 +443,13 @@ class TestingEngine:
                     str(xml_path) if xml_path.is_file() else None,
                     execution_error=execution_error,
                 )
+                if self.event_callback:
+                    self.event_callback(
+                        "result_parsing",
+                        "completed" if parsed is not None and parse_error is None else "failed",
+                        f"Result parsing completed={parsed is not None}; "
+                        f"validated_results={len(results)}",
+                    )
                 diagnostics.extend(validation_diagnostics)
                 if execution_error or not parsed:
                     run_status = RunStatus.EXECUTION_FAILED

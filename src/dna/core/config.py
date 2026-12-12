@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     compiler_path: Path | None = None
     make_path: Path | None = None
     subprocess_timeout: float = Field(default=10, gt=0, le=3600)
+    mcp_startup_timeout_seconds: float = Field(default=15, gt=0, le=120)
+    mcp_initialize_timeout_seconds: float = Field(default=15, gt=0, le=120)
+    mcp_tool_discovery_timeout_seconds: float = Field(default=15, gt=0, le=120)
+    mcp_tool_call_timeout_seconds: float = Field(default=960, gt=0, le=7200)
+    mcp_cleanup_timeout_seconds: float = Field(default=10, gt=0, le=120)
+    agent_run_timeout_seconds: float = Field(default=1200, gt=0, le=7200)
     build_timeout_seconds: float = Field(default=300, gt=0, le=7200)
     test_timeout_seconds: float = Field(default=90, gt=0, le=3600)
     max_qt_xml_bytes: int = Field(default=10_485_760, gt=0, le=100_000_000)

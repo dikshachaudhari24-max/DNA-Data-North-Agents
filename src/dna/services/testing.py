@@ -1,5 +1,6 @@
 """Single request service for analysis, planning, execution, status and reports."""
 
+import asyncio
 import csv
 import hashlib
 import io
@@ -342,6 +343,31 @@ async def execute_testing_run(request: TestingRequest, settings: Settings) -> Te
                     planner="auto",
                     module=selected_modules[0] if selected_modules else None,
                 )
+            except asyncio.CancelledError:
+                operations[-1] = operations[-1].model_copy(
+                    update={
+                        "status": OperationStatus.UNKNOWN_OUTCOME,
+                        "diagnostics": (
+                            "Execution was cancelled after the operation journal was started; "
+                            "automatic replay is prohibited.",
+                        ),
+                    }
+                )
+                diagnostics.append(
+                    "Operation outcome is unknown after cancellation; automatic retry is "
+                    "prohibited."
+                )
+                status = "UNKNOWN_OUTCOME"
+                execution_result = None
+                events.append(
+                    make_event(
+                        request.session_id,
+                        "EXECUTION_CANCELLED",
+                        "execution",
+                        "External batch outcome is unknown; no retry was made",
+                        status="unknown",
+                    )
+                )
             except Exception as exc:
                 operations[-1] = operations[-1].model_copy(
                     update={
@@ -359,20 +385,66 @@ async def execute_testing_run(request: TestingRequest, settings: Settings) -> Te
                 _active_sessions.discard(request.session_id)
         # The user prompt cannot replace the requirement CSV or alter its oracle.
         if execution_result is not None:
-            operations[-1] = operations[-1].model_copy(
-                update={
-                    "status": OperationStatus.COMPLETED,
-                    "completed_at": datetime.now(UTC),
-                }
-            )
             run_id = str(execution_result["run_id"])
             report_value = execution_result.get("report")
             report = report_value if isinstance(report_value, dict) else None
-            requirement_results = (
-                [dict(item) for item in report.get("requirement_results", [])] if report else []
-            )
             status = str(execution_result.get("status", "ERROR"))
+            if report and report.get("operation_status") == OperationStatus.UNKNOWN_OUTCOME.value:
+                operations[-1] = operations[-1].model_copy(
+                    update={
+                        "status": OperationStatus.UNKNOWN_OUTCOME,
+                        "diagnostics": tuple(str(item) for item in report.get("diagnostics", []))
+                        or ("Batch outcome was not reconciled; automatic replay is prohibited.",),
+                    }
+                )
+                status = "UNKNOWN_OUTCOME"
+                requirement_results = []
+            elif status == "UNKNOWN_OUTCOME":
+                operations[-1] = operations[-1].model_copy(
+                    update={
+                        "status": OperationStatus.UNKNOWN_OUTCOME,
+                        "diagnostics": (
+                            str(
+                                execution_result.get("error") or "Batch outcome was not reconciled."
+                            ),
+                        ),
+                    }
+                )
+                requirement_results = []
+            elif status == "CANCELLED":
+                operations[-1] = operations[-1].model_copy(
+                    update={"status": OperationStatus.CANCELLED}
+                )
+                requirement_results = []
+            elif status == "ERROR" and report is None:
+                operations[-1] = operations[-1].model_copy(
+                    update={
+                        "status": OperationStatus.FAILED,
+                        "diagnostics": (
+                            str(
+                                execution_result.get("error") or "Graph failed before batch result."
+                            ),
+                        ),
+                        "completed_at": datetime.now(UTC),
+                    }
+                )
+                requirement_results = []
+            else:
+                operations[-1] = operations[-1].model_copy(
+                    update={
+                        "status": OperationStatus.COMPLETED,
+                        "completed_at": datetime.now(UTC),
+                    }
+                )
+                requirement_results = (
+                    [dict(item) for item in report.get("requirement_results", [])] if report else []
+                )
             diagnostics.extend(str(item) for item in execution_result.get("diagnostics", []))
+            if execution_result.get("error"):
+                diagnostics.append(str(execution_result["error"]))
+            events.extend(
+                dict(item) for item in execution_result.get("events", []) if isinstance(item, dict)
+            )
         for req_id in sorted(blocked_ids):
             requirement_results.append(
                 {

@@ -6,6 +6,7 @@ import platform
 import re
 import shutil
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -156,6 +157,7 @@ def _probe(
     candidates: list[str],
     args: list[str],
     required: bool = False,
+    event_callback: Callable[[str, str, str], None] | None = None,
 ) -> ToolInfo:
     """Compatibility wrapper retained for existing detector consumers/tests."""
     candidate = configured
@@ -180,8 +182,15 @@ def _probe(
             discovery_source="configuration",
         )
         return info
+    if name == "git" and event_callback:
+        event_callback("git_probe", "started", "Git version probe started")
     info = _run_tool(name, candidate, args, source=source).info
     info.required = required
+    if name == "git" and event_callback:
+        message = f"Git probe status={info.status}; exit={info.returncode}"
+        if info.duration_seconds is not None:
+            message += f"; duration_ms={info.duration_seconds * 1000:.1f}"
+        event_callback("git_probe", "completed", message)
     return info
 
 
@@ -816,12 +825,20 @@ def _build_toolchain(
     return profile, [qmake_info, qt_info, *qt_tools.values(), compiler_info, make_info]
 
 
-def detect_environment(settings: Settings | None = None) -> EnvironmentReport:
+def detect_environment(
+    settings: Settings | None = None,
+    *,
+    event_callback: Callable[[str, str, str], None] | None = None,
+) -> EnvironmentReport:
     """Discover and validate a Qt 5 MinGW kit; never run a full build here."""
     cfg = settings or Settings()
     metadata, metadata_error = _read_kit_metadata(cfg)
     profile, qt_tools = _build_toolchain(cfg, metadata, metadata_error)
-    git = _probe("git", None, [], ["--version"], True)
+    git = (
+        _probe("git", None, [], ["--version"], True, event_callback)
+        if event_callback
+        else _probe("git", None, [], ["--version"], True)
+    )
     cmake = _probe("cmake", None, [], ["--version"])
     ninja = _probe("ninja", None, [], ["--version"])
     return EnvironmentReport(

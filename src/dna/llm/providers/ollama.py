@@ -1,6 +1,9 @@
 """Ollama SDK provider pinned to loopback and one approved local model."""
 
+import importlib.metadata
 import json
+import shutil
+import time
 import urllib.request
 from typing import Any
 
@@ -22,6 +25,8 @@ class OllamaProvider:
         self._client = client
         self._sdk_available = client is not None
         self._sdk_error: str | None = None
+        self._last_inference_elapsed_ms: float | None = None
+        self._last_inference_error: str | None = None
 
     def _get_client(self, timeout: float | None = None) -> Any:
         _validate_local_url(self.settings.llm_base_url)
@@ -42,32 +47,48 @@ class OllamaProvider:
 
     def healthcheck(self) -> ModelStatus:
         _validate_local_url(self.settings.llm_base_url)
+        executable = shutil.which("ollama")
+        dna_cloud_routes_disabled = (
+            not self.settings.llm_allow_cloud
+            and not self.settings.llm_fallback_enabled
+            and not self.settings.security_allow_external_inference
+        )
         sdk_available = self._sdk_available
+        sdk_reachable: bool | None = None
         try:
+            # Query the loopback API independently of the SDK. This keeps a transient
+            # SDK error from being reported as a stopped server (and vice versa).
+            try:
+                version_info = _local_json(self.settings.llm_base_url + "/api/version")
+            except ModelUnavailableError:
+                # /api/version is optional on older Ollama releases; /api/tags is
+                # the required reachability check used by supported generations.
+                version_info = {}
+            tags = _local_json(self.settings.llm_base_url + "/api/tags")
+            models = tuple(str(item.get("name", "")) for item in tags.get("models", []))
             try:
                 client = self._get_client()
-                tags = client.list()
-                models = tuple(
-                    str(getattr(item, "model", getattr(item, "name", "")))
-                    for item in getattr(tags, "models", ())
-                )
                 sdk_available = True
-            except ModelUnavailableError:
-                tags = _local_json(self.settings.llm_base_url + "/api/tags")
-                models = tuple(str(item.get("name", "")) for item in tags.get("models", []))
-            present = self.settings.llm_model in models
+                client.list()
+                sdk_reachable = True
+            except Exception as exc:
+                sdk_reachable = False
+                if not isinstance(exc, ModelUnavailableError):
+                    self._sdk_error = f"Ollama SDK request failed: {type(exc).__name__}: {exc}"
+            exact_installed = self.settings.llm_model in models
+            present = exact_installed
             detail: dict[str, Any] = {}
             shown: Any = {}
-            if present:
-                shown = _local_json(
-                    self.settings.llm_base_url + "/api/show", {"model": self.settings.llm_model}
-                )
-                raw = (
-                    shown.get("details", {})
-                    if isinstance(shown, dict)
-                    else getattr(shown, "details", {})
-                )
-                detail = raw if isinstance(raw, dict) else raw.model_dump()
+            warning = None
+            if exact_installed:
+                try:
+                    shown = _local_json(
+                        self.settings.llm_base_url + "/api/show", {"model": self.settings.llm_model}
+                    )
+                    raw = shown.get("details", {})
+                    detail = raw if isinstance(raw, dict) else {}
+                except ModelUnavailableError as exc:
+                    warning = f"Exact model is installed, but metadata is unavailable: {exc}"
             try:
                 active = _local_json(self.settings.llm_base_url + "/api/ps")
                 loaded: dict[str, Any] = next(
@@ -90,14 +111,21 @@ class OllamaProvider:
             )
             valid_quant = detail.get("quantization_level") == "Q4_K_M"
             valid_params = str(detail.get("parameter_size", "")).startswith("4")
-            warning = None
-            if present and not (valid_quant and valid_params):
+            if present and detail and not (valid_quant and valid_params):
                 present = False
                 warning = (
                     "Installed model metadata does not match the approved Qwen 3.5 4B Q4_K_M model"
                 )
-            if not sdk_available:
-                warning = self._sdk_error or "Ollama SDK unavailable; metadata used the local API"
+            if not sdk_available and warning is None:
+                warning = (
+                    self._sdk_error or "Ollama Python SDK is unavailable; local API is reachable"
+                )
+            elif not sdk_reachable and warning is None:
+                warning = self._sdk_error or "Ollama SDK is available but its list request failed"
+            try:
+                sdk_version = importlib.metadata.version("ollama")
+            except importlib.metadata.PackageNotFoundError:
+                sdk_version = None
             return ModelStatus(
                 server_available=True,
                 model_available=present,
@@ -117,8 +145,21 @@ class OllamaProvider:
                     else None
                 ),
                 local_only=True,
+                dna_cloud_routes_disabled=dna_cloud_routes_disabled,
                 sdk_available=sdk_available,
                 warning=warning,
+                executable_path=executable,
+                server_version=str(version_info.get("version"))
+                if version_info.get("version")
+                else None,
+                sdk_version=sdk_version,
+                sdk_reachable=sdk_reachable,
+                exact_model_installed=exact_installed,
+                model_loaded=bool(loaded),
+                configured_context_length=self.settings.llm_context_length,
+                inference_verified=None,
+                last_inference_elapsed_ms=self._last_inference_elapsed_ms,
+                last_inference_error=self._last_inference_error,
             )
         except ModelUnavailableError:
             return ModelStatus(
@@ -128,8 +169,15 @@ class OllamaProvider:
                 endpoint=self.settings.llm_base_url,
                 configured_model=self.settings.llm_model,
                 local_only=True,
-                sdk_available=False,
-                warning=self._sdk_error,
+                dna_cloud_routes_disabled=dna_cloud_routes_disabled,
+                sdk_available=sdk_available,
+                warning="Ollama server is unreachable at the configured loopback endpoint",
+                executable_path=executable,
+                sdk_reachable=sdk_reachable,
+                configured_context_length=self.settings.llm_context_length,
+                inference_verified=None,
+                last_inference_elapsed_ms=self._last_inference_elapsed_ms,
+                last_inference_error=self._last_inference_error,
             )
         except Exception as exc:
             return ModelStatus(
@@ -141,6 +189,13 @@ class OllamaProvider:
                 local_only=True,
                 sdk_available=sdk_available,
                 warning=f"Local Ollama health check failed: {type(exc).__name__}: {exc}",
+                dna_cloud_routes_disabled=dna_cloud_routes_disabled,
+                executable_path=executable,
+                sdk_reachable=sdk_reachable,
+                configured_context_length=self.settings.llm_context_length,
+                inference_verified=None,
+                last_inference_elapsed_ms=self._last_inference_elapsed_ms,
+                last_inference_error=self._last_inference_error,
             )
 
     def generate_structured(self, request: ModelRequest) -> ModelResponse:
@@ -148,6 +203,7 @@ class OllamaProvider:
             raise ModelResponseError("Request context budget exceeds configured context length")
         if request.output_budget > self.settings.llm_max_output_tokens:
             raise ModelResponseError("Request output budget exceeds configured output limit")
+        started = time.perf_counter()
         try:
             response = self._get_client(request.timeout_seconds).chat(
                 model=self.settings.llm_model,
@@ -166,9 +222,11 @@ class OllamaProvider:
                 keep_alive=self.settings.llm_keep_alive,
             )
         except Exception as exc:
+            self._last_inference_error = f"{type(exc).__name__}: {exc}"
             raise ModelUnavailableError(
                 f"Local Qwen inference failed ({type(exc).__name__}): {exc}"
             ) from exc
+        elapsed_ms = (time.perf_counter() - started) * 1000
         message = getattr(response, "message", None)
         content = getattr(message, "content", None)
         if not isinstance(content, str) or not content.strip():
@@ -181,6 +239,8 @@ class OllamaProvider:
             json.loads(content)
         except json.JSONDecodeError as exc:
             raise ModelResponseError("Ollama response is not valid JSON") from exc
+        self._last_inference_elapsed_ms = elapsed_ms
+        self._last_inference_error = None
         return ModelResponse(
             request_id=request.request_id,
             model=str(getattr(response, "model", self.settings.llm_model)),
@@ -189,6 +249,11 @@ class OllamaProvider:
             finish_reason=reason,
             prompt_tokens=getattr(response, "prompt_eval_count", None),
             output_tokens=getattr(response, "eval_count", None),
+            total_duration_ns=getattr(response, "total_duration", None),
+            load_duration_ns=getattr(response, "load_duration", None),
+            prompt_duration_ns=getattr(response, "prompt_eval_duration", None),
+            generation_duration_ns=getattr(response, "eval_duration", None),
+            elapsed_ms=elapsed_ms,
         )
 
 

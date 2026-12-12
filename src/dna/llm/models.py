@@ -30,6 +30,11 @@ class ModelResponse(StrictModel):
     finish_reason: str | None = None
     prompt_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
+    total_duration_ns: int | None = Field(default=None, ge=0)
+    load_duration_ns: int | None = Field(default=None, ge=0)
+    prompt_duration_ns: int | None = Field(default=None, ge=0)
+    generation_duration_ns: int | None = Field(default=None, ge=0)
+    elapsed_ms: float | None = Field(default=None, ge=0)
     diagnostics: tuple[str, ...] = ()
 
 
@@ -49,5 +54,16 @@ class ModelStatus(StrictModel):
     thinking_supported: bool | None = None
     local_only: bool
     cloud_disabled: bool | None = None
+    dna_cloud_routes_disabled: bool = False
     sdk_available: bool
     warning: str | None = None
+    executable_path: str | None = None
+    server_version: str | None = None
+    sdk_version: str | None = None
+    sdk_reachable: bool | None = None
+    exact_model_installed: bool = False
+    model_loaded: bool = False
+    configured_context_length: int | None = None
+    inference_verified: bool | None = None
+    last_inference_elapsed_ms: float | None = None
+    last_inference_error: str | None = None

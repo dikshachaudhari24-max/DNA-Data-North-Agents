@@ -20,6 +20,7 @@ class AgentState(TypedDict):
     report: NotRequired[dict[str, object]]
     events: list[dict[str, object]]
     error: NotRequired[str]
+    error_stage: NotRequired[str]
 
 
 class ProgressEvent(BaseModel):

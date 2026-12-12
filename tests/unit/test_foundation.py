@@ -1,5 +1,7 @@
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -88,6 +90,33 @@ def test_command_runner_limits_captured_output() -> None:
 def test_command_runner_timeout() -> None:
     with pytest.raises(CommandTimeoutError):
         CommandRunner(timeout=0.1).run(sys.executable, ["-c", "import time; time.sleep(2)"])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process tree regression")
+def test_command_runner_timeout_terminates_owned_descendant_tree(tmp_path: Path) -> None:
+    child_pid_path = tmp_path / "child.pid"
+    child_code = (
+        "import os,pathlib,sys,time; "
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)"
+    )
+    parent_code = (
+        "import subprocess,sys,time; "
+        f"subprocess.Popen([sys.executable,'-c',{child_code!r},{str(child_pid_path)!r}]); "
+        "time.sleep(30)"
+    )
+    started = time.monotonic()
+    with pytest.raises(CommandTimeoutError) as error:
+        CommandRunner(timeout=0.5).run(sys.executable, ["-c", parent_code])
+    assert time.monotonic() - started < 5
+    assert error.value.process_exited is True
+    assert error.value.readers_exited is True
+    child_pid = int(child_pid_path.read_text(encoding="utf-8"))
+    import ctypes
+
+    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, child_pid)
+    if handle:
+        ctypes.windll.kernel32.CloseHandle(handle)
+        raise AssertionError("Descendant of the timed-out command remained alive")
 
 
 def test_command_runner_reports_abnormal_child_exit() -> None:

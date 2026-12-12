@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 from dna.context.builder import build_context
 from dna.core.config import Settings
 from dna.intelligence.models import CandidateRequirement, CandidateResponse, InferenceCheck
-from dna.llm.exceptions import ModelError, ModelResponseError
+from dna.llm.exceptions import ModelError, ModelResponseError, ModelUnavailableError
 from dna.llm.gateway import ModelGateway
 from dna.llm.models import ModelRequest
 from dna.planning.planner import PlanningResult, _assertion, build_test_plan
@@ -32,6 +33,7 @@ class AIRequirementPlanner:
         self.settings = settings
         self.gateway = gateway or ModelGateway(settings)
         self.candidate_artifacts: list[dict[str, Any]] = []
+        self.inference_evidence: list[dict[str, Any]] = []
 
     def plan(
         self,
@@ -103,6 +105,7 @@ class AIRequirementPlanner:
         interpretations: dict[str, str] = {}
         diagnostics = list(base.diagnostics)
         failures = 0
+        self.inference_evidence.clear()
         self.gateway.reset_batch()
         for requirement in eligible:
             refs = identifiers_by_requirement[requirement.requirement_id]
@@ -170,13 +173,38 @@ class AIRequirementPlanner:
                     thinking=self.settings.llm_thinking_enabled,
                     timeout_seconds=self.settings.llm_timeout_seconds,
                 )
+                inference_started = time.perf_counter()
+                evidence: dict[str, Any] | None = None
                 try:
-                    _, response = self.gateway.generate(request, CandidateResponse)
+                    response, parsed = self.gateway.generate(request, CandidateResponse)
                     self.candidate_artifacts.append(response.model_dump(mode="json"))
-                    if len(response.requirements) != 1:
+                    evidence = {
+                        "request_id": request.request_id,
+                        "attempt": attempt + 1,
+                        "status": "response_received",
+                        "actual_model": response.model,
+                        "elapsed_ms": response.elapsed_ms
+                        or (time.perf_counter() - inference_started) * 1000,
+                        "prompt_tokens": response.prompt_tokens,
+                        "generated_tokens": response.output_tokens,
+                        "load_duration_ns": response.load_duration_ns,
+                        "prompt_eval_duration_ns": response.prompt_duration_ns,
+                        "generation_duration_ns": response.generation_duration_ns,
+                        "generation_tokens_per_second": (
+                            response.output_tokens
+                            / (response.generation_duration_ns / 1_000_000_000)
+                            if response.output_tokens is not None
+                            and response.generation_duration_ns
+                            else None
+                        ),
+                        "schema_valid": True,
+                        "plan_validated": False,
+                    }
+                    self.inference_evidence.append(evidence)
+                    if len(parsed.requirements) != 1:
                         raise ModelResponseError("Candidate must contain exactly one requirement")
-                    application_observations.extend(response.application_observations)
-                    candidate = response.requirements[0]
+                    application_observations.extend(parsed.application_observations)
+                    candidate = parsed.requirements[0]
                     scenario, problem = _compile_candidate(
                         candidate,
                         requirement,
@@ -190,13 +218,41 @@ class AIRequirementPlanner:
                     if scenario is None:
                         raise ModelResponseError("Candidate marked requirement unresolved")
                     accepted.append(scenario)
+                    evidence["plan_validated"] = True
+                    evidence["status"] = "validated"
                     accepted_requirements.add(requirement.requirement_id)
                     interpretations[requirement.requirement_id] = candidate.interpretation
                     break
                 except ModelError as exc:
                     last_error = str(exc)
+                    if evidence is not None:
+                        evidence.update({"status": "invalid_candidate", "error": last_error})
+                    else:
+                        self.inference_evidence.append(
+                            {
+                                "request_id": request.request_id,
+                                "attempt": attempt + 1,
+                                "status": "error",
+                                "elapsed_ms": (time.perf_counter() - inference_started) * 1000,
+                                "error": f"{type(exc).__name__}: {exc}",
+                                "plan_validated": False,
+                            }
+                        )
                 except (ValueError, TypeError, KeyError) as exc:
                     last_error = f"Candidate validation failed: {exc}"
+                    if evidence is not None:
+                        evidence.update({"status": "invalid_candidate", "error": last_error})
+                    else:
+                        self.inference_evidence.append(
+                            {
+                                "request_id": request.request_id,
+                                "attempt": attempt + 1,
+                                "status": "invalid_candidate",
+                                "elapsed_ms": (time.perf_counter() - inference_started) * 1000,
+                                "error": last_error,
+                                "plan_validated": False,
+                            }
+                        )
                 if attempt < self.settings.llm_max_plan_corrections:
                     correction = last_error[:1200]
             if requirement.requirement_id not in accepted_requirements:
@@ -289,6 +345,34 @@ class AIRequirementPlanner:
         )
 
     def test_inference(self) -> dict[str, Any]:
+        connection_started = time.perf_counter()
+        status = self.gateway.status()
+        connection_ms = (time.perf_counter() - connection_started) * 1000
+        base = {
+            "provider": status.provider,
+            "model": self.settings.llm_model,
+            "endpoint": status.endpoint,
+            "local_only": status.local_only,
+            "dna_cloud_routes_disabled": status.dna_cloud_routes_disabled,
+            "server_available": status.server_available,
+            "model_available": status.model_available,
+            "sdk_available": status.sdk_available,
+            "sdk_reachable": status.sdk_reachable,
+            "connection_ms": connection_ms,
+            "model_calls": 0,
+            "context_length": status.configured_context_length,
+            "warning": status.warning,
+        }
+        if not status.server_available:
+            return {**base, "status": "UNAVAILABLE", "inference_verified": False}
+        if not status.model_available:
+            return {
+                **base,
+                "status": "BLOCKED",
+                "inference_verified": False,
+                "warning": status.warning or "Exact configured model is not installed",
+            }
+
         class InferenceSchema(InferenceCheck):
             pass
 
@@ -305,15 +389,91 @@ class AIRequirementPlanner:
             thinking=False,
             timeout_seconds=self.settings.llm_timeout_seconds,
         )
-        response, parsed = self.gateway.generate(request, InferenceSchema)
+        self.gateway.reset_batch()
+        inference_started = time.perf_counter()
+        try:
+            response, parsed = self.gateway.generate(request, InferenceSchema)
+        except ModelUnavailableError as exc:
+            return {
+                **base,
+                "status": "UNAVAILABLE",
+                "inference_verified": False,
+                "model_calls": self.gateway.calls_made,
+                "error": f"{type(exc).__name__}: {exc}",
+                "total_inference_ms": (time.perf_counter() - inference_started) * 1000,
+            }
+        except ModelError as exc:
+            return {
+                **base,
+                "status": "FAIL",
+                "inference_verified": False,
+                "model_calls": self.gateway.calls_made,
+                "error": f"{type(exc).__name__}: {exc}",
+                "total_inference_ms": (time.perf_counter() - inference_started) * 1000,
+            }
+        elapsed_ms = response.elapsed_ms or (time.perf_counter() - inference_started) * 1000
+        if response.model != self.settings.llm_model:
+            return {
+                **base,
+                "status": "FAIL",
+                "inference_verified": False,
+                "model_calls": self.gateway.calls_made,
+                "actual_model": response.model,
+                "error": "Inference response model did not match the configured model",
+                "total_inference_ms": elapsed_ms,
+            }
         if not parsed.ok:
-            raise ModelResponseError(
-                "Model inference response did not match the health-check contract"
-            )
+            return {
+                **base,
+                "status": "FAIL",
+                "inference_verified": False,
+                "model_calls": self.gateway.calls_made,
+                "actual_model": response.model,
+                "valid_json": True,
+                "schema_valid": True,
+                "semantic_check": False,
+                "total_inference_ms": elapsed_ms,
+                "error": "Model returned a valid but negative inference response",
+            }
+        generation_seconds = (
+            response.generation_duration_ns / 1_000_000_000
+            if response.generation_duration_ns is not None
+            else None
+        )
+        generation_tps = (
+            response.output_tokens / generation_seconds
+            if response.output_tokens is not None and generation_seconds
+            else None
+        )
         return {
+            **base,
+            "status": "PASS",
+            "inference_verified": True,
             "provider": response.provider,
-            "model": self.settings.llm_model,
+            "model": response.model,
+            "actual_model": response.model,
             "valid_json": True,
+            "schema_valid": True,
+            "semantic_check": parsed.ok,
+            "model_calls": self.gateway.calls_made,
+            "total_inference_ms": elapsed_ms,
+            "ollama_total_duration_ns": response.total_duration_ns,
+            "model_load_duration_ns": response.load_duration_ns,
+            "prompt_eval_duration_ns": response.prompt_duration_ns,
+            "generation_duration_ns": response.generation_duration_ns,
+            "prompt_tokens": response.prompt_tokens,
+            "generated_tokens": response.output_tokens,
+            "generation_tokens_per_second": generation_tps,
+            "load_state": (
+                "warm"
+                if status.model_loaded
+                else "cold"
+                if response.load_duration_ns and response.load_duration_ns > 0
+                else "warm"
+                if response.load_duration_ns == 0
+                else "unreported"
+            ),
+            "loaded_before_inference": status.model_loaded,
         }
 
 
@@ -380,6 +540,9 @@ def _compile_candidate(
     if not isinstance(widget_objects, dict):
         return None, "Application widget context is invalid"
     widget_types = {widget.object_name: widget.class_name for widget in widgets}
+    widget_name_counts: dict[str, int] = {}
+    for widget in widgets:
+        widget_name_counts[widget.object_name] = widget_name_counts.get(widget.object_name, 0) + 1
     step_values: dict[int, str | None] = {}
     for index, step in enumerate(candidate.steps):
         parameters = dict(step.parameters)
@@ -397,6 +560,10 @@ def _compile_candidate(
         object_name = widget_objects.get(step.target_ref)
         if not object_name:
             return None, f"Unknown selector reference: {step.target_ref}"
+        if widget_name_counts.get(object_name, 0) != 1:
+            return None, f"Ambiguous widget object name: {object_name}"
+        if step.action == ActionType.READ_PROPERTY and not parameters.get("property"):
+            return None, "read_property action requires a property argument"
         if not _action_matches(step.action, widget_types.get(object_name, "")):
             return None, f"Action {step.action.value} is unsupported for the selected widget type"
         parameters = dict(step.parameters)
@@ -419,6 +586,11 @@ def _compile_candidate(
     target_set = {assertion.target.object_name for assertion in assertions}
     if not target_set.issubset(set(widget_objects.values())):
         return None, "Protected assertion target is not present in the inspected UI context"
+    ambiguous_assertions = sorted(
+        name for name in target_set if widget_name_counts.get(name, 0) != 1
+    )
+    if ambiguous_assertions:
+        return None, "Protected assertion target is ambiguous: " + ", ".join(ambiguous_assertions)
     test_id = "AI_" + hashlib.sha1(requirement.requirement_id.encode("utf-8")).hexdigest()[:14]
     return (
         TestScenario(

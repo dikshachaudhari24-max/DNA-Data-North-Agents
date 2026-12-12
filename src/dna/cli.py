@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if status.model_available else 2
             result = AIRequirementPlanner(settings).test_inference()
             print(json.dumps(result, indent=2))
-            return 0
+            return 0 if result.get("status") == "PASS" else 2
         if args.command == "agent":
             if args.action == "doctor":
                 from importlib.metadata import version

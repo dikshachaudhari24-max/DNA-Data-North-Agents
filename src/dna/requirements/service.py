@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,7 @@ def prepare_plan(
         "cloud_fallback": False,
     }
     ai_candidate_artifacts: list[dict[str, Any]] = []
+    ai_inference_evidence: list[dict[str, Any]] = []
     if planner in {"auto", "ai"}:
         ai_planner = AIRequirementPlanner(settings)
         planning = ai_planner.plan(
@@ -67,6 +69,42 @@ def prepare_plan(
         model_status["model_calls"] = ai_planner.gateway.calls_made
         model_status["used"] = ai_planner.gateway.calls_made > 0
         ai_candidate_artifacts = ai_planner.candidate_artifacts
+        ai_inference_evidence = ai_planner.inference_evidence
+        health = ai_planner.gateway.status()
+        model_status["health_at_planning"] = {
+            "server_available": health.server_available,
+            "sdk_available": health.sdk_available,
+            "sdk_reachable": health.sdk_reachable,
+            "exact_model_installed": health.exact_model_installed,
+            "model_loaded": health.model_loaded,
+            "loaded_context_length": health.loaded_context_length,
+            "gpu_memory_bytes": health.gpu_memory_bytes,
+            "runtime_backend": health.runtime_backend,
+            "dna_cloud_routes_disabled": health.dna_cloud_routes_disabled,
+            "parameter_size": health.parameter_size,
+            "quantization": health.quantization,
+            "warning": health.warning,
+        }
+        model_status["actual_planning_mode"] = planner
+        model_status["inference_evidence"] = ai_inference_evidence
+        model_status["correction_attempts"] = sum(
+            1 for event in ai_inference_evidence if event.get("attempt", 1) > 1
+        )
+        model_status["total_inference_ms"] = sum(
+            event["elapsed_ms"]
+            for event in ai_inference_evidence
+            if isinstance(event.get("elapsed_ms"), (int, float))
+        )
+        model_status["prompt_tokens"] = sum(
+            event["prompt_tokens"]
+            for event in ai_inference_evidence
+            if isinstance(event.get("prompt_tokens"), int)
+        )
+        model_status["generated_tokens"] = sum(
+            event["generated_tokens"]
+            for event in ai_inference_evidence
+            if isinstance(event.get("generated_tokens"), int)
+        )
     workspace = WorkspaceManager(settings.workspace_dir).create()
     requirement_dir = workspace.path / "requirements"
     planning_dir = workspace.path / "planning"
@@ -181,6 +219,7 @@ def execute_requirements(
     group: str | None = None,
     column_mapping: dict[str, str] | None = None,
     planner: str = "deterministic",
+    event_callback: Callable[[str, str, str], None] | None = None,
 ) -> dict[str, Any]:
     requirements, planning, workspace = prepare_plan(
         project,
@@ -260,7 +299,12 @@ def execute_requirements(
     }
     if contract != plan_contract:
         raise ValueError("Generated Test IR does not match the protected requirement oracle")
-    run = TestingEngine(settings).run_plan(project, plan_path, module=None)
+    engine = (
+        TestingEngine(settings, event_callback=event_callback)
+        if event_callback
+        else TestingEngine(settings)
+    )
+    run = engine.run_plan(project, plan_path, module=None)
     shutil.copytree(workspace / "requirements", run.workspace / "requirements", dirs_exist_ok=True)
     shutil.copytree(workspace / "planning", run.workspace / "planning", dirs_exist_ok=True)
     current_source_hash = hashlib.sha256(requirements.source.read_bytes()).hexdigest()

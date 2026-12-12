@@ -66,44 +66,99 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
 def build_graph(settings: Settings, client: DNAClient) -> Any:
     """Compile the finite graph once for this settings/client configuration."""
 
+    def drain_client_events() -> list[dict[str, object]]:
+        drain = getattr(client, "drain_events", None)
+        return drain() if callable(drain) else []
+
     async def preflight(state: AgentState) -> dict[str, Any]:
-        project = Path(state["project"]).resolve(strict=True)
-        requirements = Path(state["requirements"]).resolve(strict=True)
-        if not project.is_dir() or not requirements.is_file():
-            raise ValueError("Project and requirements file must exist")
-        if project.is_symlink() or requirements.is_symlink():
-            raise ValueError("Symlinked project or requirements inputs are not allowed")
-        load_requirements(requirements)
-        item = event(
-            state["run_id"], "PREFLIGHT_COMPLETED", "preflight", "Input contracts validated"
+        started = event(
+            state["run_id"],
+            "PREFLIGHT_STARTED",
+            "preflight",
+            "Input validation started",
+            status="started",
         )
-        return {
-            "project": str(project),
-            "requirements": str(requirements),
-            "stage": "inspection",
-            "events": state["events"] + [item],
-        }
+        try:
+            project = Path(state["project"]).resolve(strict=True)
+            requirements = Path(state["requirements"]).resolve(strict=True)
+            if not project.is_dir() or not requirements.is_file():
+                raise ValueError("Project and requirements file must exist")
+            if project.is_symlink() or requirements.is_symlink():
+                raise ValueError("Symlinked project or requirements inputs are not allowed")
+            load_requirements(requirements)
+            item = event(
+                state["run_id"], "PREFLIGHT_COMPLETED", "preflight", "Input contracts validated"
+            )
+            return {
+                "project": str(project),
+                "requirements": str(requirements),
+                "stage": "inspection",
+                "events": [*state["events"], started, item],
+            }
+        except Exception as exc:
+            item = event(
+                state["run_id"],
+                "PREFLIGHT_FAILED",
+                "preflight",
+                f"Preflight failed ({type(exc).__name__})",
+                status="failed",
+            )
+            return {
+                "error": f"Preflight failed ({type(exc).__name__})",
+                "error_stage": "preflight",
+                "stage": "finalize",
+                "events": [*state["events"], started, item],
+            }
 
     async def inspect(state: AgentState) -> dict[str, Any]:
-        inventory = await client.call(
-            "inspect_application", {"run_id": state["run_id"]}, settings.subprocess_timeout
+        if state.get("error"):
+            return {"stage": "finalize"}
+        started = event(
+            state["run_id"],
+            "INSPECTION_STARTED",
+            "inspection",
+            "MCP application inspection started",
+            status="started",
         )
-        if inventory.get("classification") not in {
-            "Qt Widgets",
-            "Qt Quick/QML",
-            "Mixed Qt project",
-        }:
-            raise ValueError("Project does not contain a supported Qt application")
-        item = event(
-            state["run_id"], "APPLICATION_INSPECTED", "inspection", "Qt project inventory collected"
-        )
-        return {
-            "inspection": inventory,
-            "stage": "planning",
-            "events": state["events"] + [item],
-        }
+        try:
+            inventory = await client.call(
+                "inspect_application", {"run_id": state["run_id"]}, settings.subprocess_timeout
+            )
+            if inventory.get("classification") not in {
+                "Qt Widgets",
+                "Qt Quick/QML",
+                "Mixed Qt project",
+            }:
+                raise ValueError("Project does not contain a supported Qt application")
+            item = event(
+                state["run_id"],
+                "APPLICATION_INSPECTED",
+                "inspection",
+                "Qt project inventory collected",
+            )
+            return {
+                "inspection": inventory,
+                "stage": "planning",
+                "events": [*state["events"], started, *drain_client_events(), item],
+            }
+        except Exception as exc:
+            item = event(
+                state["run_id"],
+                "INSPECTION_FAILED",
+                "inspection",
+                f"MCP inspection failed ({type(exc).__name__})",
+                status="failed",
+            )
+            return {
+                "error": f"MCP inspection failed ({type(exc).__name__})",
+                "error_stage": "inspection",
+                "stage": "finalize",
+                "events": [*state["events"], started, *drain_client_events(), item],
+            }
 
     async def plan_route(state: AgentState) -> dict[str, Any]:
+        if state.get("error"):
+            return {"stage": "finalize"}
         requirements = load_requirements(Path(state["requirements"]))
         # Explicit, complete Test IR instructions need no model. Prose/incomplete
         # records are delegated to the existing bounded AI requirement planner.
@@ -117,11 +172,20 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
         return {"planner": planner, "stage": "execution", "events": state["events"] + [item]}
 
     async def execute(state: AgentState) -> dict[str, Any]:
+        if state.get("error"):
+            return {"stage": "finalize"}
         operation_timeout = (
             settings.build_timeout_seconds
             + settings.test_timeout_seconds
             + settings.llm_timeout_seconds * settings.llm_max_calls_per_batch
             + 30
+        )
+        started = event(
+            state["run_id"],
+            "BATCH_EXECUTION_STARTED",
+            "execution",
+            "Requirement batch MCP call started",
+            status="started",
         )
         try:
             report = await client.call(
@@ -138,8 +202,34 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
             report = {
                 "operation_status": "UNKNOWN_OUTCOME",
                 "requirement_results": [],
-                "diagnostics": [f"MCP batch timed out; operation was not retried: {exc}"],
+                "diagnostics": [
+                    "MCP batch timed out at "
+                    f"{getattr(exc, 'stage', 'execute_requirement_batch')}; "
+                    "operation was not retried."
+                ],
             }
+        except Exception as exc:
+            report = {
+                "operation_status": "UNKNOWN_OUTCOME",
+                "requirement_results": [],
+                "diagnostics": [
+                    f"MCP batch failed at {getattr(exc, 'stage', 'execute_requirement_batch')} "
+                    f"({type(exc).__name__}); outcome was not replayed."
+                ],
+            }
+        batch_event = event(
+            state["run_id"],
+            "BATCH_EXECUTION_COMPLETED"
+            if report.get("operation_status") != "UNKNOWN_OUTCOME"
+            else "BATCH_EXECUTION_UNKNOWN",
+            "execution",
+            "Requirement batch response reconciled"
+            if report.get("operation_status") != "UNKNOWN_OUTCOME"
+            else "Requirement batch outcome is unknown; no retry was made",
+            status="completed"
+            if report.get("operation_status") != "UNKNOWN_OUTCOME"
+            else "unknown",
+        )
         item = event(
             state["run_id"],
             "REPORT_GENERATED",
@@ -147,16 +237,31 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
             "Requirement batch execution and independent reporting completed",
             str(report.get("report_path") or ""),
         )
-        return {"report": report, "stage": "finalize", "events": state["events"] + [item]}
+        return {
+            "report": report,
+            "stage": "finalize",
+            "events": [*state["events"], started, *drain_client_events(), batch_event, item],
+        }
 
     async def finalize(state: AgentState) -> dict[str, Any]:
         report = state.get("report")
         if report is None:
-            return {"status": "ERROR", "stage": "done"}
+            status = "ERROR"
+            if state.get("error"):
+                final = event(
+                    state["run_id"],
+                    "RUN_COMPLETED",
+                    "finalize",
+                    "Run finished with status "
+                    f"{status}; stage {state.get('error_stage', 'unknown')}",
+                    status="failed",
+                )
+                return {"status": status, "stage": "done", "events": state["events"] + [final]}
+            return {"status": status, "stage": "done"}
         rows = cast(list[dict[str, Any]], report.get("requirement_results", []))
         statuses = {str(row.get("status")) for row in rows}
         status = (
-            "ERROR"
+            "UNKNOWN_OUTCOME"
             if report.get("operation_status") == "UNKNOWN_OUTCOME"
             else "FAIL"
             if "FAIL" in statuses
@@ -165,7 +270,11 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
             else "COMPLETED"
         )
         item = event(
-            state["run_id"], "RUN_COMPLETED", "finalize", f"Run finished with status {status}"
+            state["run_id"],
+            "RUN_COMPLETED",
+            "finalize",
+            f"Run finished with status {status}",
+            status="unknown" if status == "UNKNOWN_OUTCOME" else "completed",
         )
         return {"status": status, "stage": "done", "events": state["events"] + [item]}
 
@@ -202,29 +311,131 @@ async def run_agent(
     requirements = ensure_within(requirements, requirements.absolute().parent).resolve(strict=True)
     run_id = f"agent_{uuid4().hex}"
     checkpoint = settings.workspace_dir / "agent_checkpoints" / f"{run_id}.json"
-    async with DNAClient(project, requirements, run_id) as client:
-        graph = build_graph(settings, client)
-        state: AgentState = {
-            "run_id": run_id,
-            "project": str(project),
-            "requirements": str(requirements),
-            "workspace": str(settings.workspace_dir.resolve()),
-            "module": module,
-            "phase": phase,
-            "planner": planner,
-            "stage": "start",
-            "status": "RUNNING",
-            "events": [event(run_id, "RUN_STARTED", "preflight", "Agent run started")],
+    client = DNAClient(project, requirements, run_id, settings=settings)
+
+    def drain_client_events() -> list[dict[str, object]]:
+        drain = getattr(client, "drain_events", None)
+        return drain() if callable(drain) else []
+
+    def current_client_stage() -> str:
+        return str(getattr(client, "current_stage", "mcp_startup"))
+
+    state: AgentState = {
+        "run_id": run_id,
+        "project": str(project),
+        "requirements": str(requirements),
+        "workspace": str(settings.workspace_dir.resolve()),
+        "module": module,
+        "phase": phase,
+        "planner": planner,
+        "stage": "mcp_startup",
+        "status": "RUNNING",
+        "events": [event(run_id, "RUN_STARTED", "mcp_startup", "Agent run started")],
+    }
+    result: dict[str, Any] = cast(dict[str, Any], state)
+    cancelled = False
+    outer_timeout = settings.agent_run_timeout_seconds + settings.mcp_cleanup_timeout_seconds
+    try:
+        async with asyncio.timeout(outer_timeout):
+            async with client:
+                state["events"] = [*state["events"], *drain_client_events()]
+                graph = build_graph(settings, client)
+                state["stage"] = "preflight"
+                config = {"configurable": {"thread_id": run_id}, "recursion_limit": 12}
+                result = cast(dict[str, Any], state)
+                if settings.agent_event_streaming_enabled:
+                    async for value in graph.astream(state, config=config, stream_mode="values"):
+                        result = value
+                else:
+                    result = await graph.ainvoke(state, config=config)
+    except asyncio.CancelledError:
+        cancelled = True
+        unknown = current_client_stage() == "mcp_call:execute_requirement_batch"
+        result = {
+            **result,
+            "status": "UNKNOWN_OUTCOME" if unknown else "CANCELLED",
+            "stage": current_client_stage(),
+            "error": "Agent execution cancelled; no automatic replay was attempted",
         }
-        config = {"configurable": {"thread_id": run_id}, "recursion_limit": 12}
-        result: dict[str, Any] = cast(dict[str, Any], state)
-        # LangGraph's real value stream is consumed by the agent runner. The
-        # persisted typed event list is produced inside completed nodes only.
-        if settings.agent_event_streaming_enabled:
-            async for value in graph.astream(state, config=config, stream_mode="values"):
-                result = value
-        else:
-            result = await graph.ainvoke(state, config=config)
+        result["events"] = [
+            *cast(list[dict[str, object]], result.get("events", [])),
+            *drain_client_events(),
+            event(
+                run_id,
+                "RUN_CANCELLED",
+                current_client_stage(),
+                "Execution cancelled; native outcome may be unknown"
+                if unknown
+                else "Execution cancelled before native batch execution",
+                status="unknown" if unknown else "cancelled",
+            ),
+        ]
+    except TimeoutError as exc:
+        unknown = current_client_stage() == "mcp_call:execute_requirement_batch"
+        result = {
+            **result,
+            "status": "UNKNOWN_OUTCOME" if unknown else "ERROR",
+            "stage": current_client_stage(),
+            "error": f"Agent timed out at {current_client_stage()}; no replay was attempted",
+            "report": (
+                {
+                    "operation_status": "UNKNOWN_OUTCOME",
+                    "requirement_results": [],
+                    "diagnostics": ["Graph timeout; the native batch outcome was not reconciled."],
+                }
+                if unknown
+                else None
+            ),
+        }
+        result["events"] = [
+            *cast(list[dict[str, object]], result.get("events", [])),
+            *drain_client_events(),
+            event(
+                run_id,
+                "GRAPH_TIMED_OUT",
+                current_client_stage(),
+                f"Agent graph timed out ({type(exc).__name__})",
+                status="timed_out",
+            ),
+        ]
+    except Exception as exc:
+        unknown = current_client_stage() == "mcp_call:execute_requirement_batch"
+        result = {
+            **result,
+            "status": "UNKNOWN_OUTCOME" if unknown else "ERROR",
+            "stage": current_client_stage(),
+            "error": f"Agent failed at {current_client_stage()} ({type(exc).__name__})",
+            "report": (
+                {
+                    "operation_status": "UNKNOWN_OUTCOME",
+                    "requirement_results": [],
+                    "diagnostics": ["MCP execution did not return a reconciled batch result."],
+                }
+                if unknown
+                else None
+            ),
+        }
+        result["events"] = [
+            *cast(list[dict[str, object]], result.get("events", [])),
+            *drain_client_events(),
+            event(
+                run_id,
+                "RUN_FAILED",
+                current_client_stage(),
+                f"Agent failed ({type(exc).__name__})",
+                status="unknown" if unknown else "failed",
+            ),
+        ]
+    result["events"] = [
+        *cast(list[dict[str, object]], result.get("events", [])),
+        *drain_client_events(),
+    ]
+    if any(
+        item.get("type") == "MCP_CLEANUP_FAILED"
+        for item in cast(list[dict[str, object]], result.get("events", []))
+    ):
+        result["status"] = "ERROR"
+        result["error"] = "MCP child cleanup failed"
     project_fp = hashlib.sha256(
         json.dumps(fingerprint(project, settings.inspection_exclusions), sort_keys=True).encode()
     ).hexdigest()
@@ -237,6 +448,8 @@ async def run_agent(
         "requirements": str(requirements),
         "requirements_fingerprint": _fingerprint(requirements),
         "planner": result.get("planner", planner),
+        "error": result.get("error"),
+        "error_stage": result.get("error_stage"),
         "report": result.get("report"),
         "inspection": result.get("inspection"),
         "events": result.get("events", []),
@@ -246,9 +459,12 @@ async def run_agent(
     }
     if settings.agent_checkpoint_enabled:
         _atomic_json(checkpoint, payload)
-    return AgentRun(
+    final = AgentRun(
         payload | {"checkpoint": str(checkpoint) if settings.agent_checkpoint_enabled else None}
     )
+    if cancelled:
+        raise asyncio.CancelledError
+    return final
 
 
 def load_checkpoint(settings: Settings, run_id: str) -> dict[str, Any]:
@@ -278,6 +494,13 @@ def verify_checkpoint(settings: Settings, run_id: str) -> dict[str, Any]:
         raise ValueError("Checkpoint requirement fingerprint no longer matches")
     report = payload.get("report")
     if report and report.get("oracle_integrity") != "verified":
+        unresolved_unknown = (
+            payload.get("status") == "UNKNOWN_OUTCOME"
+            and report.get("operation_status") == "UNKNOWN_OUTCOME"
+            and not report.get("requirement_results")
+        )
+        if unresolved_unknown:
+            return payload
         raise ValueError("Checkpoint oracle integrity is not verified")
     return payload
 

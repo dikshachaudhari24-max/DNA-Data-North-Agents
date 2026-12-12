@@ -73,3 +73,75 @@ def test_analysis_request_without_oracle_never_claims_pass(
     assert result.functional_report is None
     replay = asyncio.run(execute_testing_run(request, settings))
     assert replay.model_dump(mode="json") == result.model_dump(mode="json")
+
+
+def test_unreconciled_agent_result_is_journaled_without_replay(tmp_path: Path, monkeypatch) -> None:
+    import dna.services.testing as testing_service
+
+    calls = 0
+
+    async def unknown_result(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return {
+            "run_id": "agent_" + "a" * 32,
+            "status": "UNKNOWN_OUTCOME",
+            "report": {
+                "operation_status": "UNKNOWN_OUTCOME",
+                "requirement_results": [],
+                "diagnostics": ["Batch response was not reconciled; do not replay."],
+            },
+            "events": [],
+        }
+
+    monkeypatch.setattr(testing_service, "run_agent", unknown_result)
+    request = Request(
+        session_id="unknown-outcome",
+        application=Path(__file__).parents[1] / "fixtures" / "qt_temperature_app",
+        requirements=Path(__file__).parents[1]
+        / "fixtures"
+        / "requirements"
+        / "temperature_requirements.csv",
+        prompt="Run the approved requirement checks",
+        security=RequestSecurity(trusted_application=True),
+    )
+    settings = Settings(workspace_dir=tmp_path / "workspaces")
+
+    result = asyncio.run(execute_testing_run(request, settings))
+    replay = asyncio.run(execute_testing_run(request, settings))
+
+    assert result.status == "UNKNOWN_OUTCOME"
+    assert result.operations[0].status.value == "UNKNOWN_OUTCOME"
+    assert result.requirement_results == ()
+    assert replay.status == "UNKNOWN_OUTCOME"
+    assert calls == 1
+
+
+def test_confirmed_pre_batch_failure_is_journaled_as_failed(tmp_path: Path, monkeypatch) -> None:
+    import dna.services.testing as testing_service
+
+    async def failed_result(*args, **kwargs):
+        return {
+            "run_id": "agent_" + "b" * 32,
+            "status": "ERROR",
+            "report": None,
+            "error": "MCP inspection failed",
+            "events": [],
+        }
+
+    monkeypatch.setattr(testing_service, "run_agent", failed_result)
+    request = Request(
+        session_id="confirmed-failure",
+        application=Path(__file__).parents[1] / "fixtures" / "qt_temperature_app",
+        requirements=Path(__file__).parents[1]
+        / "fixtures"
+        / "requirements"
+        / "temperature_requirements.csv",
+        prompt="Run the approved requirement checks",
+        security=RequestSecurity(trusted_application=True),
+    )
+    result = asyncio.run(
+        execute_testing_run(request, Settings(workspace_dir=tmp_path / "workspaces"))
+    )
+    assert result.status == "ERROR"
+    assert result.operations[0].status.value == "FAILED"
