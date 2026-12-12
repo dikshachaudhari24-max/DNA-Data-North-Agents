@@ -57,11 +57,17 @@ time is shown only when the service reports it; fully structured requirements
 do not need an LLM call. Browser UI inspection was unavailable in this run
 because the computer-use browser host could not be reached; the dashboard's
 served page and endpoints, fixture execution, PDF, and evidence were verified by
-the integration test. The latest full regression attempt reported 171 passed,
-one failure, and 15 `real_qt` tests deselected: the existing Task 4 Windows
-descendant-process termination test intermittently observed a child process
-still exiting. That test passed by itself; no Task 4 code was changed for this
-dashboard task.
+the integration test. The Task 4 descendant-process test now retains a handle
+to the original child before timeout, avoiding a PID-reuse race in the previous
+post-cleanup assertion. It passed 10 consecutive runs. The latest default
+regression passed **172 tests**, with **15 `real_qt` tests deselected**.
+
+The Task 6 workspace check found the user project at `D:\QTAutoTest` and
+confirmed it is a supported Qt Widgets/qmake project. No matching requirements
+CSV was present in the repository, project folder, or DNA workspaces, so no
+Task 6 dashboard run or local-model inference against that project is claimed.
+The configured local Qwen model is installed and the Ollama endpoint is
+available; it was not loaded during the status check.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q --basetemp .tmp\d5full

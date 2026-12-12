@@ -56,6 +56,24 @@ Commands run from `D:\DNA`:
 .\.venv\Scripts\python.exe -m dna agent run --project tests\fixtures\qt_temperature_app --requirements tests\fixtures\requirements\temperature_requirements.csv --planner deterministic
 ```
 
+The descendant cleanup regression now keeps an OS process handle to the exact
+child before the timeout, using a short readiness handshake. It waits on that
+stable handle after Job Object cleanup and still asserts `process_tree_exited`,
+so the check cannot accidentally observe a different process if Windows reuses
+the child's PID. The timeout remains under five seconds and both Job Object
+accounting and the child's signaled process handle must confirm exit.
+
+```powershell
+for ($i = 0; $i -lt 10; $i++) { .\.venv\Scripts\python.exe -m pytest tests/unit/test_foundation.py::test_command_runner_timeout_terminates_owned_descendant_tree -q --basetemp ".tmp\t6repeat$i"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+..venv\Scripts\python.exe -m pytest -q --basetemp .tmp\t6full
+```
+
+The process-tree regression passed **10/10 consecutive runs**. The full default
+suite passed **172 tests**, with **15 opt-in `real_qt` tests deselected**. The
+focused foundation/dashboard command passed 19 tests with one real-Qt case
+deselected. The separately marked native dashboard fixture run remains covered
+by the Task 5 dashboard guide.
+
 The full default suite passed **167 tests** with **14 `real_qt` tests deselected
 by the repository's pytest configuration**. The separate toolchain smoke test
 passed compilation and runtime. Real MCP stdio handshake/tool-discovery tests

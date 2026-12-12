@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -95,15 +96,53 @@ def test_command_runner_timeout() -> None:
 @pytest.mark.skipif(os.name != "nt", reason="Windows process tree regression")
 def test_command_runner_timeout_terminates_owned_descendant_tree(tmp_path: Path) -> None:
     child_pid_path = tmp_path / "child.pid"
+    child_handle_ready = tmp_path / "child-handle-ready"
     child_code = (
-        "import os,pathlib,sys,time; "
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)"
+        "import os, pathlib, sys, time\n"
+        "ready = pathlib.Path(sys.argv[1])\n"
+        "captured = pathlib.Path(sys.argv[2])\n"
+        "ready.write_text(str(os.getpid()))\n"
+        "deadline = time.monotonic() + 4\n"
+        "while not captured.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(.001)\n"
+        "time.sleep(30)\n"
     )
     parent_code = (
         "import subprocess,sys,time; "
-        f"subprocess.Popen([sys.executable,'-c',{child_code!r},{str(child_pid_path)!r}]); "
+        f"subprocess.Popen([sys.executable, '-c', {child_code!r}, "
+        f"{str(child_pid_path)!r}, {str(child_handle_ready)!r}]); "
         "time.sleep(30)"
     )
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    kernel32.WaitForSingleObject.restype = ctypes.c_ulong
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+    child_handle: list[int] = []
+    child_handle_captured = threading.Event()
+
+    def retain_child_handle() -> None:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not child_handle_captured.is_set():
+            try:
+                child_pid = int(child_pid_path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                time.sleep(0.005)
+                continue
+            handle = kernel32.OpenProcess(0x101000, False, child_pid)
+            if handle:
+                child_handle.append(handle)
+                child_handle_ready.write_text("captured", encoding="ascii")
+                child_handle_captured.set()
+                return
+            time.sleep(0.005)
+
+    monitor = threading.Thread(target=retain_child_handle, daemon=True)
+    monitor.start()
     started = time.monotonic()
     with pytest.raises(CommandTimeoutError) as error:
         CommandRunner(timeout=0.5).run(sys.executable, ["-c", parent_code])
@@ -111,15 +150,14 @@ def test_command_runner_timeout_terminates_owned_descendant_tree(tmp_path: Path)
     assert error.value.process_exited is True
     assert error.value.process_tree_exited is True
     assert error.value.readers_exited is True
-    child_pid = int(child_pid_path.read_text(encoding="utf-8"))
-    import ctypes
-
-    handle = ctypes.windll.kernel32.OpenProcess(0x101000, False, child_pid)
-    if handle:
-        process_state = ctypes.windll.kernel32.WaitForSingleObject(handle, 0)
-        ctypes.windll.kernel32.CloseHandle(handle)
-        if process_state == 0x102:  # WAIT_TIMEOUT
-            raise AssertionError("Descendant of the timed-out command remained alive")
+    assert child_handle_captured.wait(1), "Could not retain the descendant process handle"
+    monitor.join(timeout=1)
+    assert len(child_handle) == 1
+    try:
+        process_state = kernel32.WaitForSingleObject(child_handle[0], 1000)
+    finally:
+        kernel32.CloseHandle(child_handle[0])
+    assert process_state == 0, "Descendant of the timed-out command remained alive"
 
 
 def test_command_runner_reports_abnormal_child_exit() -> None:
