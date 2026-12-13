@@ -21,7 +21,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "dna.native" = ["*.cpp", "*.h"]
 "dna.prompts" = ["*.txt"]
-"dna.dashboard" = ["static/*.html", "static/*.css", "static/*.js"]
+"dna.dashboard" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

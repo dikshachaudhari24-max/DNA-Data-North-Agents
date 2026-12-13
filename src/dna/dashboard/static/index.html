@@ -4,165 +4,70 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="theme-color" content="#101010">
-    <title>DNA | Command Center</title>
+    <meta name="theme-color" content="#0a0a0a">
+    <title>DNA | Qt Testing</title>
     <link rel="stylesheet" href="/static/dashboard.css">
     <script src="/static/dashboard.js" defer></script>
   </head>
   <body>
-    <div class="app-shell">
-      <aside class="sidebar" id="sidebar">
-        <div class="sidebar-head">
-          <a class="brand" href="#command-center" aria-label="DNA command center">
-            <span class="brand-mark">D</span>
-            <span class="brand-copy"><strong>DNA</strong><small>DATA NORTH AGENTS</small></span>
-          </a>
-          <button class="icon-button collapse-button" id="sidebar-toggle" type="button" aria-label="Collapse navigation" title="Collapse navigation">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg>
-          </button>
-        </div>
-
-        <div class="nav-caption">TESTING SYSTEM</div>
-        <nav class="side-nav" aria-label="Dashboard sections">
-          <a class="nav-link active" href="#command-center">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-            <span>COMMAND CENTER</span><i></i>
-          </a>
-          <a class="nav-link" href="#project-setup">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M8 21h8M12 19v2M7 9h10M7 13h6"/></svg>
-            <span>PROJECT SETUP</span>
-          </a>
-          <a class="nav-link" href="#run-trace">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6m0 12h16M7 14l4-4 3 3 6-7"/><circle cx="20" cy="6" r="1"/></svg>
-            <span>RUN TRACE</span>
-          </a>
-          <a class="nav-link" href="#requirement-results">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5M9 13h6m-6 4h6"/></svg>
-            <span>REQUIREMENTS</span>
-          </a>
+    <div class="shell">
+      <aside class="sidebar">
+        <a class="brand" href="#overview"><img src="/static/dna-logo.svg" alt="DNA"><span><b>DNA</b><small>DATA NORTH AGENTS</small></span></a>
+        <nav class="primary-nav" aria-label="Dashboard navigation">
+          <a class="nav-item active" href="#overview" data-view="overview"><span class="nav-icon">▦</span>Overview</a>
+          <a class="nav-item" href="#chat" data-view="chat"><span class="nav-icon">◌</span>AI Chat</a>
+          <a class="nav-item" href="#applications" data-view="applications"><span class="nav-icon">⌘</span>Applications</a>
+          <a class="nav-item" href="#pipeline" data-view="pipeline"><span class="nav-icon">▣</span>Pipeline</a>
+          <a class="nav-item" href="#logs" data-view="logs"><span class="nav-icon">▱</span>Live Logs</a>
+          <a class="nav-item" href="#reports" data-view="reports"><span class="nav-icon">▤</span>Reports</a>
+          <a class="nav-item" href="#systems" data-view="systems"><span class="nav-icon">⚙</span>Systems</a>
         </nav>
-
-        <div class="sidebar-spacer"></div>
-        <section class="system-panel" aria-label="Local system status">
-          <div class="system-line"><span class="status-pulse"></span><span>LOCAL SYSTEM</span><strong id="system-state">READY</strong></div>
-          <div class="system-rule"></div>
-          <div class="system-meta"><span>EXECUTION</span><b>ON DEVICE</b></div>
-          <div class="system-meta"><span>ORACLE</span><b>INDEPENDENT</b></div>
-        </section>
-        <div class="sidebar-foot"><span class="foot-mark">DNA</span><span>QT TEST CONTROL</span><span class="sidebar-version">LOCAL</span></div>
+        <div class="sidebar-section"><span>PROJECTS</span><button id="add-project" class="small-add" type="button" aria-label="Add project">+</button></div>
+        <div id="project-list" class="project-list"><div class="sidebar-empty">No project selected</div></div>
+        <div class="sidebar-section history-label"><span>CHAT HISTORY</span><button id="new-chat" class="small-add" type="button" aria-label="New chat" disabled>+</button></div>
+        <div id="chat-list" class="chat-list"><div class="sidebar-empty">Choose a project to start</div></div>
+        <div class="sidebar-foot"><span class="online-dot"></span><span>LOCAL · LOOPBACK</span><b id="system-state">READY</b></div>
       </aside>
 
-      <div class="workspace">
-        <header class="topbar">
-          <div class="crumb">DNA <span>/</span> <strong>COMMAND CENTER</strong></div>
-          <div class="topbar-right">
-            <div class="topbar-clock"><span class="clock-dot"></span><span id="clock-now">LOCAL SESSION</span></div>
-            <span class="topbar-divider"></span>
-            <div class="local-status"><span class="status-pulse"></span> LOOPBACK ACTIVE</div>
+      <main class="main">
+        <header class="topbar"><div class="crumb">DNA <span>/</span> <b id="view-title">OVERVIEW</b></div><div class="topbar-right"><span class="local-chip"><i></i>LOCAL INFERENCE</span><button id="rename-project" class="quiet-button" type="button" disabled>Rename project</button><button id="remove-project" class="quiet-button danger-text" type="button" disabled>Remove</button></div></header>
+
+        <section class="page" id="view-overview">
+          <div class="page-heading"><div><div class="eyebrow">DNA / COMMAND CENTER</div><h1>Overview</h1><p>Run evidence-backed tests against a supported Qt project.</p></div><div class="project-pill" id="selected-project-label">No project selected</div></div>
+          <div class="metric-grid">
+            <article class="metric-card"><span>Total requirements</span><strong id="count-total">—</strong></article>
+            <article class="metric-card"><span>Passed</span><strong class="green" id="count-passed">—</strong></article>
+            <article class="metric-card"><span>Failed</span><strong class="red" id="count-failed">—</strong></article>
+            <article class="metric-card"><span>Blocked / unresolved</span><strong class="orange" id="count-other">—</strong></article>
           </div>
-        </header>
-
-        <main class="main-content" id="command-center">
-          <section class="page-heading">
-            <div>
-              <div class="eyebrow"><span class="eyebrow-index">01</span> DNA TESTING OPERATIONS</div>
-              <h1>COMMAND <span>CENTER</span></h1>
-              <p>Configure a supported Qt target, issue a test directive, and inspect evidence-backed results.</p>
-            </div>
-            <div class="heading-state"><span class="state-square"></span><span>TEST ENGINE</span><strong id="engine-state">STANDBY</strong></div>
-          </section>
-
-          <section id="run-panel" class="run-panel" aria-live="polite">
-            <div class="metric-grid">
-              <article class="metric-card passed"><div class="metric-top"><span class="metric-kicker">ASSERTIONS</span><span class="metric-signal">PASS</span></div><div class="metric-bottom"><strong id="count-passed">—</strong><span>Passed</span></div><div class="metric-track"><i></i></div></article>
-              <article class="metric-card failed"><div class="metric-top"><span class="metric-kicker">ASSERTIONS</span><span class="metric-signal">FAIL</span></div><div class="metric-bottom"><strong id="count-failed">—</strong><span>Failed</span></div><div class="metric-track"><i></i></div></article>
-              <article class="metric-card blocked"><div class="metric-top"><span class="metric-kicker">ASSERTIONS</span><span class="metric-signal">BLOCKED</span></div><div class="metric-bottom"><strong id="count-blocked">—</strong><span>Blocked</span></div><div class="metric-track"><i></i></div></article>
-              <article class="metric-card unresolved"><div class="metric-top"><span class="metric-kicker">ASSERTIONS</span><span class="metric-signal">OPEN</span></div><div class="metric-bottom"><strong id="count-unresolved">—</strong><span>Unresolved</span></div><div class="metric-track"><i></i></div></article>
-            </div>
-          </section>
-
-          <div class="section-banner"><span class="section-bar"></span><span>MISSION CONFIGURATION</span><span class="banner-code">INPUT / 01</span></div>
-          <section id="project-setup" class="setup-card panel" aria-labelledby="setup-title">
-            <div class="panel-heading">
-              <div class="panel-title-wrap"><span class="panel-icon">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h5M8 17h8"/></svg>
-              </span><div><div class="eyebrow">TARGET / ORACLE</div><h2 id="setup-title">Connect your project</h2></div></div>
-              <span id="connection-badge" class="badge neutral">NOT CONNECTED</span>
-            </div>
-            <div class="field-grid">
-              <label class="field">
-                <span class="field-label"><span class="field-index">A</span> QT APPLICATION FOLDER</span>
-                <div class="input-action"><input id="application-path" type="text" placeholder="Select the application source folder" autocomplete="off"><button class="button secondary" id="browse-application" type="button"><span class="button-glyph">+</span> BROWSE</button></div>
-                <small>Source inspection is read-only. Build and execution occur in an isolated workspace.</small>
-              </label>
-              <label class="field">
-                <span class="field-label"><span class="field-index">B</span> REQUIREMENTS CSV</span>
-                <div class="input-action"><input id="requirements-path" type="text" placeholder="Select the independent requirements file" autocomplete="off"><button class="button secondary" id="browse-requirements" type="button"><span class="button-glyph">+</span> BROWSE</button></div>
-                <small>The selected oracle owns expected values and final requirement verdicts.</small>
-              </label>
-            </div>
-            <div id="connection-details" class="connection-details hidden"></div>
-            <div class="setup-footer">
-              <div class="trust-box"><input id="trust-application" type="checkbox"><label for="trust-application"><strong>AUTHORIZED EXECUTION</strong><span>I trust this selected application and authorize DNA to build and run it locally.</span></label></div>
-              <button class="button secondary connect-button" id="connect-button" type="button"><span class="button-glyph">↗</span> CHECK COMPATIBILITY</button>
-            </div>
-          </section>
-
-          <section class="prompt-card panel" aria-labelledby="prompt-title">
-            <div class="panel-heading">
-              <div class="panel-title-wrap"><span class="panel-icon orange-icon">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.7 6.3L20 11l-6.3 1.7L12 19l-1.7-6.3L4 11l6.3-1.7L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>
-              </span><div><div class="eyebrow">OPERATOR DIRECTIVE</div><h2 id="prompt-title">Testing instruction</h2></div></div>
-              <span class="helper-tag"><span class="lock-glyph">◆</span> CSV ORACLE LOCKED</span>
-            </div>
-            <div class="chat-frame">
-              <div class="chat-origin"><span class="chat-avatar">OP</span><div><strong>OPERATOR INPUT</strong><span>Natural-language test scope</span></div><span class="chat-local">LOCAL</span></div>
-              <textarea id="prompt" maxlength="8000" rows="3" placeholder="Enter a test directive. For example: prioritize validation requirements and report any unexpected behavior with evidence."></textarea>
-              <div class="chat-note"><span class="note-signal"></span><span>Structured requirements use deterministic planning. Local inference is used only where the existing planner needs it.</span></div>
-            </div>
-            <div class="prompt-footer">
-              <div class="directive-state"><span class="status-pulse"></span><span id="directive-hint">READY FOR DIRECTIVE</span></div>
-              <button class="button primary" id="run-button" type="button" disabled><span class="button-glyph">▶</span><span>INITIATE TEST RUN</span></button>
-            </div>
-            <div id="form-error" class="form-error hidden" role="alert"></div>
-          </section>
-
-          <div class="section-banner" id="run-trace"><span class="section-bar"></span><span>LIVE OPERATIONS</span><span class="banner-code">TRACE / 02</span></div>
-          <div class="run-title-row">
-            <div><div class="eyebrow">EXECUTION MONITOR</div><h2>Run telemetry</h2></div>
-            <div class="run-state-wrap"><span class="elapsed-label">ELAPSED</span><span id="elapsed" class="elapsed">—</span><span id="run-status" class="badge neutral">NO RUN</span></div>
-          </div>
-          <div class="run-columns">
-            <article class="panel timeline-card">
-              <div class="panel-heading compact-heading"><div><div class="eyebrow">EVENT STREAM</div><h3>Run progress</h3></div><span id="stage-label" class="stage-label">Awaiting run</span></div>
-              <div class="trace-shell"><div class="trace-head"><span>STAGE / EVENT</span><span>LOCAL TIME</span></div><div id="event-list" class="event-list"><div class="empty-state"><span class="empty-mark">[ ]</span><span>Awaiting a test run. Progress events will appear here.</span></div></div></div>
-            </article>
-            <article class="panel timing-card">
-              <div class="panel-heading compact-heading"><div><div class="eyebrow">PERFORMANCE TELEMETRY</div><h3>Timing profile</h3></div><span class="timing-glyph">◷</span></div>
-              <div class="timing-row"><span>WALL CLOCK</span><strong id="timing-elapsed">—</strong></div>
-              <div class="timing-row"><span>PLANNER CALLS</span><strong id="model-calls">—</strong></div>
-              <div class="timing-row"><span>INFERENCE TIME</span><strong id="model-time">—</strong></div>
-              <p id="timing-note" class="muted-note">Backend timings appear during or after a run when available.</p>
-              <a id="pdf-download" class="button primary download-button hidden" href="#"><span class="button-glyph">↓</span> EXPORT RUN REPORT / PDF</a>
+          <div class="content-grid">
+            <article class="panel summary-panel"><div class="panel-title">TEST EXECUTION SUMMARY</div><div class="summary-content"><div id="summary-chart" class="donut empty-donut"><div><b id="donut-total">—</b><span>REQUIREMENTS</span></div></div><div class="legend"><div><i class="green-bg"></i><span>Passed</span><b id="legend-passed">—</b></div><div><i class="red-bg"></i><span>Failed</span><b id="legend-failed">—</b></div><div><i class="orange-bg"></i><span>Blocked</span><b id="legend-blocked">—</b></div><div><i class="gray-bg"></i><span>Unresolved</span><b id="legend-unresolved">—</b></div></div></div><div id="run-summary" class="muted-note">No completed run for this project yet.</div></article>
+            <article class="panel chat-panel" id="chat">
+              <div class="panel-head"><div><div class="panel-title">DNA AI CHAT</div><div id="chat-title" class="chat-heading">Start a test run</div><span id="chat-project-label" class="chat-project-label">Select a Qt project</span></div><span id="model-label" class="model-label">Configured local model</span></div>
+              <div class="model-status" id="model-status" data-state="checking"><div><b id="model-status-title">Checking local Ollama…</b><span id="model-status-message">DNA is checking its configured local model.</span></div><div class="model-status-actions"><button id="model-retry" class="quiet-button" type="button">Retry status</button><button id="install-ollama" class="quiet-button hidden" type="button">Set up Ollama</button><a id="manual-ollama" class="quiet-button hidden" href="https://ollama.com/download/windows" target="_blank" rel="noopener">Official Ollama installer</a><button id="download-qwen" class="button-primary hidden" type="button">Download configured model</button></div></div>
+              <div id="conversation" class="conversation"><div class="empty-chat"><img src="/static/dna-logo.svg" alt=""><b>What should DNA test?</b><span>Select a project and attach its requirements CSV to begin.</span></div></div>
+              <div id="chat-attachment" class="attachment-pill hidden"><span class="attachment-icon">▦</span><span id="attachment-name"></span><button id="review-attachment" class="quiet-button" type="button">Review CSV</button><button id="remove-attachment" type="button" aria-label="Remove requirements attachment">×</button></div>
+              <div class="composer"><button id="attach-requirements" class="attach-button" type="button" title="Attach requirements CSV" aria-label="Attach requirements CSV">⌁</button><textarea id="prompt" rows="1" maxlength="8000" placeholder="Enter testing instructions…" disabled></textarea><button id="send-run" class="send-button" type="button" aria-label="Start test run" disabled>➤</button></div>
+              <div class="composer-footer"><label class="oracle-confirm"><input id="oracle-confirm" type="checkbox" disabled><span>I reviewed this CSV and confirm it is the independent requirements oracle.</span></label><label class="trust-confirm"><input id="trust-application" type="checkbox" disabled><span>I trust this application and authorize local execution.</span></label><span id="chat-error" class="error-message" role="alert"></span></div>
+              <div class="timing-line"><span>ELAPSED <b id="elapsed">—</b></span><span>MODEL CALLS <b id="model-calls">—</b></span><span>INFERENCE <b id="model-time">—</b></span><span id="run-status" class="status-badge neutral">NO RUN</span></div>
             </article>
           </div>
+          <article class="panel pipeline-panel" id="pipeline"><div class="panel-title">LANGGRAPH PIPELINE</div><div id="pipeline-stages" class="pipeline-stages"><span class="empty-note">Pipeline stages will appear from backend run events.</span></div></article>
+          <article class="panel logs-panel" id="logs"><div class="panel-head"><div class="panel-title">LIVE EXECUTION TERMINAL</div><span id="stage-label" class="stage-label">Awaiting run</span></div><div id="event-list" class="event-list"><div class="empty-note">Real backend progress and diagnostics will appear here.</div></div></article>
+          <article class="panel report-feature"><div class="report-symbol">▤</div><div class="report-copy"><b>Final Testing Report</b><span id="report-feature-label">Completed PDF reports are retained separately from chats.</span></div><div id="report-feature-actions"></div></article>
+          <article class="panel result-panel"><div class="panel-head"><div><div class="panel-title">REQUIREMENT RESULTS</div><h2>Oracle-reconciled outcomes</h2></div><span id="result-count" class="muted-note">No run data</span></div><div id="requirement-list" class="requirement-list"><div class="empty-note">Expected and observed values appear after a run.</div></div><div id="unknown-warning" class="unknown-warning hidden">UNKNOWN_OUTCOME: the operation was not reconciled. DNA will not replay it and no requirement is counted as passed.</div></article>
+          <div class="timing-foot"><span id="timing-detail">Run timings will be shown when provided by the backend.</span><span id="adapter-limits">Supported adapter: Windows Qt 5 Widgets · qmake · MinGW.</span></div>
+        </section>
 
-          <div class="section-banner results-banner" id="requirement-results"><span class="section-bar"></span><span>VERIFICATION RECORD</span><span class="banner-code">RESULTS / 03</span></div>
-          <article class="panel results-card">
-            <div class="panel-heading">
-              <div class="panel-title-wrap"><span class="panel-icon">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5M8 13l2 2 5-5"/></svg>
-              </span><div><div class="eyebrow">ORACLE-RECONCILED</div><h2>Requirement results</h2></div></div>
-              <span id="result-count" class="helper-tag">NO RUN DATA</span>
-            </div>
-            <div class="result-column-head"><span>REQUIREMENT / VERDICT</span><span>DETAILS / EVIDENCE</span></div>
-            <div id="requirement-list" class="requirement-list"><div class="empty-state"><span class="empty-mark">[ ]</span><span>Connect a compatible target and run the supplied requirements to populate this record.</span></div></div>
-            <div id="unknown-warning" class="unknown-warning hidden" role="status"><span class="warning-mark">!</span><span>The native operation outcome could not be reconciled. DNA will not retry it; no requirement is reported as passed.</span></div>
-          </article>
-
-          <footer class="page-footer"><span><b>DNA / LOCAL EXECUTION</b><span class="footer-sep">—</span> Runs stay on this machine.</span><span>Independent oracle · Protected source · Evidence-backed verdicts</span></footer>
-        </main>
-      </div>
+        <section class="page secondary-page hidden" id="view-applications"><div class="page-heading"><div><div class="eyebrow">PROJECT LIBRARY</div><h1>Applications</h1><p>Projects remain local. Removing a project only hides it from the active library.</p></div><button id="add-project-secondary" class="button-primary" type="button">＋ Add project</button></div><div id="application-cards" class="application-cards"></div></section>
+        <section class="page secondary-page hidden" id="view-reports"><div class="page-heading"><div><div class="eyebrow">RETAINED OUTPUT</div><h1>Reports</h1><p>PDFs remain available after project removal and are deleted with their conversation.</p></div></div><div id="report-list" class="report-list"></div></section>
+        <section class="page secondary-page hidden" id="view-chat"><div class="page-heading"><div><div class="eyebrow">CHAT HISTORY</div><h1>AI Chat</h1><p>Chats and runs are scoped to their project.</p></div><button id="new-chat-secondary" class="button-primary" type="button">＋ New chat</button></div><div id="chat-history" class="history-list"></div></section>
+        <section class="page secondary-page hidden" id="view-systems"><div class="page-heading"><div><div class="eyebrow">LOCAL CONFIGURATION</div><h1>Systems</h1><p>DNA executes locally and uses only configured local model and approved MCP tools.</p></div></div><div class="panel systems-card"><div><span>Dashboard API</span><b>127.0.0.1 · local only</b></div><div><span>Inference</span><b>Configured Ollama endpoint only</b></div><div><span>Native adapter</span><b>Windows Qt 5 Widgets / qmake / MinGW</b></div><div><span>Uncertain operations</span><b>UNKNOWN_OUTCOME · never replayed</b></div></div></section>
+        <section class="page secondary-page hidden" id="view-pipeline"><div class="page-heading"><div><div class="eyebrow">ORCHESTRATION</div><h1>Pipeline</h1><p>Stages are populated only from actual LangGraph events.</p></div></div><div class="panel pipeline-panel"><div class="panel-title">LANGGRAPH PIPELINE</div><div id="pipeline-stages-copy" class="pipeline-stages"><span class="empty-note">No run event data available.</span></div></div></section>
+        <section class="page secondary-page hidden" id="view-logs"><div class="page-heading"><div><div class="eyebrow">EXECUTION TRACE</div><h1>Live Logs</h1><p>Run progress and service diagnostics are shown here.</p></div></div><div class="panel logs-panel"><div id="event-list-copy" class="event-list"><div class="empty-note">No run selected.</div></div></div></section>
+        <footer class="footer"><img src="/static/dna-logo.svg" alt=""><span>DNA · Local Qt testing · Independent oracle · Protected source</span><span id="footer-version">LOCAL SESSION</span></footer>
+      </main>
     </div>
+    <div id="modal-layer" class="modal-layer hidden" role="presentation"><div class="modal" role="dialog" aria-modal="true"><h2 id="modal-title"></h2><p id="modal-message"></p><pre id="modal-preview" class="modal-preview hidden"></pre><input id="modal-input" class="hidden" maxlength="120"><div class="modal-actions"><button id="modal-cancel" class="quiet-button" type="button">Cancel</button><button id="modal-confirm" class="button-primary" type="button">Confirm</button></div></div></div>
   </body>
 </html>

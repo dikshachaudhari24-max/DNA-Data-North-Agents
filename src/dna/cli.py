@@ -137,6 +137,12 @@ def _parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--host", default="127.0.0.1")
     dashboard.add_argument("--port", type=int, default=8765)
     dashboard.add_argument("--no-browser", action="store_true")
+    dashboard.add_argument("--project", type=Path, help="Select an initial local Qt project")
+    dashboard_open = commands.add_parser(
+        "dashboard-open", help="Focus the local dashboard with a Qt Creator project selected"
+    )
+    dashboard_open.add_argument("--project", type=Path, required=True)
+    dashboard_open.add_argument("--port", type=int, default=8765)
     return parser
 
 
@@ -152,7 +158,13 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 port=args.port,
                 open_browser=not args.no_browser,
+                project=args.project,
             )
+            return 0
+        if args.command == "dashboard-open":
+            from dna.dashboard.launcher import open_dashboard
+
+            open_dashboard(args.project, settings, port=args.port)
             return 0
         if args.command == "doctor":
             environment = detect_environment(settings)

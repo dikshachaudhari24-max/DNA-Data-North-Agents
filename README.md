@@ -36,7 +36,7 @@ python -m dna test --project <qt-project> --plan <plan.json> --module authentica
 
 Other commands include `dna capabilities`, `dna adapters list`, `dna suites list`, and `dna report --run-id <run-id>`. The default native suite registry is empty; the two-button and calculator native suites are validation fixtures only. See [Windows setup](docs/setup.md) for toolchain configuration.
 
-Start the local browser UI with `python -m dna dashboard`. It uses DNA's existing testing service and stays bound to loopback; see [the dashboard guide](docs/dashboard.md) for setup and adapter limits.
+Start the local browser UI with `python -m dna dashboard`. It uses DNA's existing testing service and stays bound to loopback; see [the dashboard guide](docs/dashboard.md) for project/chat/report history, and [Qt Creator connection](docs/qtcreator.md) to install the DNA action and hand off the active project.
 
 ## Architecture and verification
 
@@ -53,6 +53,7 @@ The core engine consumes a validated, application-independent JSON plan. A share
 - [LangGraph orchestration model](docs/orchestration.md)
 - [Restricted local MCP tool contracts](docs/mcp_tool_contracts.md)
 - [Local model configuration](docs/local_model_configuration.md)
+- [Qt Creator 21 connection and installation](docs/qtcreator.md)
 - [Local security policy](docs/local_security_policy.md)
 - [Requirement CSV format](docs/requirement_format.md)
 - [Architecture](docs/architecture.md)

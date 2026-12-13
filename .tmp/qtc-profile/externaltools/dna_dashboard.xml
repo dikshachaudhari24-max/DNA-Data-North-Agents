@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<externaltool id="DNA.OpenDashboard">
+  <description>Open DNA with the active Qt Creator project selected</description>
+  <displayname>Open DNA Dashboard</displayname>
+  <category>DNA</category>
+  <executable>
+    <path>D:\DNA\.venv\Scripts\dna.exe</path>
+    <arguments>dashboard-open --project "%{CurrentProject:Path}"</arguments>
+    <workingdirectory>%{Env:LOCALAPPDATA}</workingdirectory>
+  </executable>
+</externaltool>

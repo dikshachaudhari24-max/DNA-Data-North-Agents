@@ -18,7 +18,7 @@ ROOT = Path(__file__).parents[1]
 @pytest.mark.real_qt
 @pytest.mark.end_to_end
 def test_dashboard_executes_repository_qt_fixture(tmp_path: Path) -> None:
-    settings = Settings(workspace_dir=tmp_path / "workspaces")
+    settings = Settings(workspace_dir=tmp_path / "workspaces", report_dir=tmp_path / "reports")
     server = DashboardHTTPServer(("127.0.0.1", 0), settings)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

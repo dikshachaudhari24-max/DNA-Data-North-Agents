@@ -20,6 +20,15 @@ The local workspace is not a process sandbox. A trusted application executes wit
 
 The graph-to-MCP Git probe hang and process-tree pipe wait were diagnosed and fixed in [Phase 6B Task 04](phase_06b_task_04.md), then verified with a real Qt fixture run. There is no recovery loop around an unknown native operation.
 
+The chat-first dashboard and Qt Creator 21 Lua extension now reuse the typed
+testing service and persist project, chat, run, and separately retained report
+records locally; see [the dashboard guide](dashboard.md) and [Qt Creator setup](qtcreator.md).
+Deterministic and local Qwen planning paths both passed fixture runs. The
+native Qt regression and default suite passed, but the Qt Creator menu action
+and current browser rendering have not received a final interactive acceptance
+check. Qt Creator support is therefore documented for version 21 only, with
+the menu action and launcher handoff integration still subject to that check.
+
 ## Verification
 
 See the Phase 6 implementation test run and the repository's Phase 1–5 evidence in [Phase 5](phase_05.md). Tests added for Phase 6 cover static widget analysis, no-oracle result handling, recovery bounds and non-retry of functional failures, and generated-artifact rollback. Compatibility is not claimed for applications outside the adapters listed above. Phase 7 has not started.
