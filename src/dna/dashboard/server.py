@@ -27,7 +27,6 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError, field_validator
 
-from dna.analysis.models import RequirementScope, TestingRequest
 from dna.core.config import Settings
 from dna.core.exceptions import PathValidationError
 from dna.dashboard.library import DashboardLibrary, dashboard_settings
@@ -36,7 +35,6 @@ from dna.reporting.pdf_reporter import render_testing_report_pdf
 from dna.requirements.loader import load_requirements
 from dna.security.path_guard import ensure_within
 from dna.services import desktop
-from dna.services import testing as testing_service
 from dna.testing.models import StrictModel
 
 _STATIC_ROOT = Path(__file__).with_name("static").resolve()
@@ -59,6 +57,17 @@ def _require_local(value: Path) -> None:
         raise ValueError("Network and device paths are not supported")
 
 
+def _conversation(value: str) -> str:
+    if re.search(
+        r"(`im)(```|#\s*include\b|<\`xml|<ui\b|<widget\b|import QtQuick|"
+        r"\b(`:class|struct|void|int|def|function)\s+\w+\s*[:({]|->\w+\s*\(|"
+        r"\b(`:QT|SOURCES|HEADERS|FORMS)\s*\+`=)",
+        value,
+    ):
+        raise ValueError("Enter plain testing instructions without source code")
+    return value
+
+
 class DashboardRunRequest(StrictModel):
     application: Path
     requirements: Path
@@ -66,6 +75,8 @@ class DashboardRunRequest(StrictModel):
     process_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     oracle_confirmed: bool = Field(False, strict=True)
     trusted_application: bool = Field(strict=True)
+    source_fingerprint: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    _plain_prompt = field_validator("prompt")(_conversation)
     requirements_fingerprint: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
     attachment_id: str | None = Field(default=None, min_length=32, max_length=32)
     project_id: str | None = Field(default=None, min_length=32, max_length=32)
@@ -85,6 +96,7 @@ class DashboardPickerRequest(StrictModel):
 
 
 class DashboardRequirementsPreviewRequest(StrictModel):
+    project_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     path: Path
 
     @field_validator("path")
@@ -139,6 +151,7 @@ class DashboardMessageRequest(StrictModel):
 
 
 class DashboardAttachmentRequest(StrictModel):
+    retain: Literal[True]
     path: Path
     fingerprint: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
 
@@ -307,7 +320,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         # Avoid logging prompt text, paths, and query values.
-        print(f"DNA dashboard {self.client_address[0]}: {format % args}")
+        return
 
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
@@ -326,10 +339,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 {
                     "status": "ready",
                     "local_only": True,
-                    "api_version": 2,
+                    "api_version": 3,
                     "proof": hmac.new(
                         self.server.handoff_token.encode(),
-                        ("dna2:" + parsed.query).encode(),
+                        ("dna3:" + parsed.query).encode(),
                         "sha256",
                     ).hexdigest(),
                     "provider": self.server.settings.llm_provider,
@@ -375,6 +388,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._connect(payload)
             elif self.path == "/api/projects":
                 self._connect(payload)
+            elif re.fullmatch(r"/api/projects/[a-f0-9]{32}/analysis", self.path):
+                project = self.server.library.project(self.path.split("/")[3])
+                root = Path(project["source_path"])
+                _check_project_root(root, self.server.library.data_root)
+                facts = desktop.capabilities(root)
+                self._json(HTTPStatus.OK, facts)
+            elif re.fullmatch(r"/api/projects/[a-f0-9]{32}/processes", self.path):
+                project = self.server.library.project(self.path.split("/")[3])
+                root = Path(project["source_path"]).resolve(strict=True)
+                _check_project_root(root, self.server.library.data_root)
+                self._json(HTTPStatus.OK, {"processes": desktop.candidates(root)})
             elif self.path == "/api/pick":
                 self._pick(payload)
             elif self.path == "/api/requirements/preview":
@@ -476,17 +500,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def _connect(self, payload: dict[str, Any]) -> None:
         request_data = DashboardProjectRequest.model_validate(payload)
         _check_project_root(request_data.application, self.server.library.data_root)
-        request = TestingRequest(
-            session_id=f"dashboard_{uuid4().hex}",
-            application=request_data.application,
-            prompt="Inspect selected application",
-            scope=RequirementScope.ANALYSIS_ONLY,
-            mode="analysis",
-        )
-        analysis = testing_service.inspect_application(request, self.server.settings)
-        capability = desktop.capabilities(analysis)
+        root = request_data.application.resolve(strict=True)
+        capability = desktop.capabilities(root)
         supported = capability["supported"]
-        project = self.server.library.add_project(analysis.root, capability)
+        project = self.server.library.add_project(root, desktop.project_reference(capability))
         create = (
             self.server.library.create_chat
             if self.path == "/api/creator/handoff"
@@ -497,13 +514,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             HTTPStatus.OK if supported else HTTPStatus.UNPROCESSABLE_ENTITY,
             {
                 "connected": supported,
-                "application": str(analysis.root),
-                "application_id": analysis.application_id,
-                "classification": analysis.classification,
-                "build_systems": list(analysis.build_systems),
+                "application": str(root),
+                "application_id": project["project_id"],
+                "classification": capability["classification"],
+                "build_systems": capability.get("build_systems", []),
                 "adapters": capability["adapters"],
-                "widgets": len(analysis.widgets),
-                "modules": [module.module_id for module in analysis.modules],
+                "widgets": len(capability.get("controls", [])),
+                "modules": capability.get("classes", []),
+                "analysis": capability,
                 "limitations": capability["limitations"],
                 "project": project,
             },
@@ -887,6 +905,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         request = DashboardAttachmentRequest.model_validate(payload)
         self.server.library.chat(chat_id)
         source = request.path.resolve(strict=True)
+        if source.is_relative_to(self.server.library.data_root) or source.suffix.lower() != ".csv":
+            raise ValueError("Attach an original requirements CSV")
         if source.stat().st_size > _MAX_ATTACHMENT_BYTES:
             raise ValueError("Requirements CSV is larger than the 20 MiB attachment limit")
         source_requirements = load_requirements(source)
@@ -965,6 +985,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         chat_id = parts[2]
         request = DashboardMessageRequest.model_validate(payload)
         chat = self.server.library.chat(chat_id)
+        _conversation(request.content)
         if request.attachment:
             attachment = Path(request.attachment)
             _require_local(attachment)
@@ -1072,13 +1093,25 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _preview_requirements(self, payload: dict[str, Any]) -> None:
         request = DashboardRequirementsPreviewRequest.model_validate(payload)
+        if request.path.resolve(strict=True).suffix.lower() != ".csv":
+            raise ValueError("Expected a CSV file")
         requirements = load_requirements(request.path)
         if requirements.diagnostics:
             raise ValueError("Resolve conflicting CSV columns before approval")
+        facts: dict[str, Any] = {}
+        if request.project_id:
+            root = Path(self.server.library.project(request.project_id)["source_path"])
+            _check_project_root(root, self.server.library.data_root)
+            facts = desktop.capabilities(root)
+        if load_requirements(request.path).fingerprint != requirements.fingerprint:
+            raise ValueError("CSV changed during analysis. Review again.")
+        adapter = desktop.ADAPTERS.get(facts.get("classification", ""))
+        blockers = facts.get("blockers", [])
         self._json(
             HTTPStatus.OK,
             {
                 "path": str(requirements.source),
+                "analysis": facts,
                 "fingerprint": requirements.fingerprint,
                 "count": len(requirements.requirements),
                 "diagnostics": list(requirements.diagnostics),
@@ -1091,11 +1124,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "status": item.status.value,
                         "diagnostics": [
                             *item.diagnostics,
-                            *filter(None, [desktop.unsupported(item)]),
+                            *blockers,
+                            *filter(None, [desktop.unsupported(item, adapter)]),
                         ],
                         "instructions": list(item.instructions),
                         "adapter_status": "BLOCKED"
-                        if desktop.unsupported(item)
+                        if blockers or desktop.unsupported(item, adapter)
                         else "Requires live UI",
                     }
                     for item in requirements.requirements
@@ -1141,6 +1175,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         ):
             raise ValueError("Project and chat mismatch")
         csv = data.requirements.resolve(strict=True)
+        if csv.suffix.lower() != ".csv":
+            raise ValueError("Expected a CSV file")
         if data.attachment_id:
             attachment = library.attachment(data.attachment_id)
             if (
@@ -1152,19 +1188,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         elif csv.is_relative_to(library.data_root):
             raise ValueError("Saved attachments require the owning chat")
         session = "dashboard_" + uuid4().hex
-        inspection = testing_service.inspect_application(
-            TestingRequest(
-                session_id=session,
-                application=root,
-                prompt="Inspect selected application",
-                scope=RequirementScope.ANALYSIS_ONLY,
-                mode="analysis",
-            ),
-            self.server.settings,
-        )
-        capability = desktop.capabilities(inspection)
+        capability = desktop.capabilities(root)
         if not capability["supported"]:
-            raise ValueError(capability["limitations"][0])
+            raise ValueError("BLOCKED: " + " ".join(capability["blockers"]))
+        if (
+            not data.source_fingerprint
+            or data.source_fingerprint != capability["source_fingerprint"]
+        ):
+            raise ValueError("INVALID: project changed or missing verification. Review again.")
+        if load_requirements(csv).fingerprint != data.requirements_fingerprint:
+            raise ValueError("INVALID: CSV changed during project analysis.")
         now = datetime.now(UTC).isoformat()
         record = {
             "session_id": session,
@@ -1172,8 +1205,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             "created_at": now,
             "started_at": now,
             "project_name": project["display_name"],
+            "selected_ids": desktop.requested_ids(data.prompt, parsed),
+            "mode": "Desktop execution",
             "status": "RUNNING",
-            "analysis": {"root": str(root), "classification": inspection.classification},
+            "analysis": {
+                "root": str(root),
+                "classification": capability["classification"],
+                "source_fingerprint": data.source_fingerprint,
+                "qt_majors": capability.get("qt_majors", []),
+                "build_systems": capability.get("build_systems", []),
+            },
             "events": [
                 {
                     "stage": "Validate",
@@ -1182,10 +1223,6 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 }
             ],
         }
-        if inspection.resources or inspection.third_party_dependencies:
-            record["prerequisite"] = (
-                "Unverified external resource or library. No action dispatched."
-            )
         with self.server._run_lock:
             if self.server._live:
                 self._json(HTTPStatus.CONFLICT, {"error": "A desktop operation is already active"})
@@ -1234,6 +1271,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                             "message": "Comparison finished",
                         }
                     )
+            except desktop.InvalidInput:
+                result = {
+                    **record,
+                    "status": "INVALID",
+                    "events": [],
+                    "diagnostics": ["Input integrity failed before dispatch. Repeat review."],
+                }
             except Exception as exc:
                 result = {
                     **record,
@@ -1336,18 +1380,13 @@ def serve_dashboard(
     address, actual_port = server.server_address[:2]
     url = f"http://{str(address)}:{actual_port}/"
     if project is not None:
+        _require_local(project)
         root = project.resolve(strict=True)
         _check_project_root(root, server.library.data_root)
-        request = TestingRequest(
-            session_id=f"dashboard_{uuid4().hex}",
-            application=root,
-            prompt="Inspect selected application",
-            scope=RequirementScope.ANALYSIS_ONLY,
-            mode="analysis",
-        )
-        analysis = testing_service.inspect_application(request, settings)
-        entry = server.library.add_project(analysis.root, desktop.capabilities(analysis))
-        server.library.ensure_default_chat(entry["project_id"])
+        facts = desktop.capabilities(root)
+        entry = server.library.add_project(root, desktop.project_reference(facts))
+        chat = server.library.ensure_default_chat(entry["project_id"])
+        url += f"?project={entry['project_id']}&chat={chat['chat_id']}#chat"
     print(f"DNA dashboard available at {url}; press Ctrl+C to stop")
     if open_browser:
         webbrowser.open(url)

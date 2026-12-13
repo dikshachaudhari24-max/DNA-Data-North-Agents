@@ -125,13 +125,13 @@ def _healthy(base: str, token_path: Path) -> bool:
     try:
         key = token_path.read_text(encoding="ascii").strip()
         nonce = secrets.token_hex(24)
-        expected = hmac.new(key.encode(), ("dna2:" + nonce).encode(), "sha256").hexdigest()
+        expected = hmac.new(key.encode(), ("dna3:" + nonce).encode(), "sha256").hexdigest()
         with urlopen(base + "/api/health?" + nonce, timeout=0.5) as response:
             value = json.loads(response.read(4096))
         return (
             len(key) == 64
             and isinstance(value, dict)
-            and value.get("api_version") == 2
+            and value.get("api_version") == 3
             and value.get("local_only") is True
             and hmac.compare_digest(str(value.get("proof")), expected)
         )

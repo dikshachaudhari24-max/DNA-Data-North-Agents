@@ -1,75 +1,133 @@
 """Read-only project inspection and one-shot Windows UI Automation observations."""
 
-import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from dna.analysis.analyzer import resource_hints
-from dna.analysis.models import ApplicationAnalysis
+from dna.analysis.desktop import digest, inspect_project
 from dna.requirements.loader import load_requirements
-from dna.security.integrity import fingerprint
 
 
-def capabilities(analysis: ApplicationAnalysis) -> dict[str, Any]:
-    widgets = analysis.classification == "Qt Widgets" and not analysis.qml_files
-    eligible = widgets and bool(
-        {"qmake", "cmake"} & {str(b).lower() for b in analysis.build_systems}
+class InvalidInput(ValueError):
+    """No action dispatched because input integrity could not be established."""
+
+
+@dataclass(frozen=True)
+class DesktopAdapter:
+    technology: str
+    module: str
+    actions: tuple[str, ...]
+    requirement: str
+
+    def accepts(self, runtime: dict[str, Any], majors: list[str]) -> bool:
+        return (
+            runtime["module"] == self.module
+            and runtime["major"] in ("5", "6")
+            and (not majors or runtime["major"] in majors)
+        )
+
+
+ADAPTERS = {
+    adapter.technology: adapter
+    for adapter in (
+        DesktopAdapter(
+            "Qt Widgets",
+            "Widgets",
+            ("click", "set_text"),
+            "Requires accessible Windows Button, Edit or Text controls with unique IDs.",
+        ),
+        DesktopAdapter(
+            "Qt Quick",
+            "Quick",
+            ("click", "set_text"),
+            "Requires Qt Quick accessibility roles, unique AutomationIds and UIA patterns.",
+        ),
     )
+}
+
+
+def capabilities(root: Path) -> dict[str, Any]:
+    facts = inspect_project(root)
+    adapter = ADAPTERS.get(facts["classification"])
+    systems = set(facts.get("build_systems", []))
+    issues = []
+    if not adapter:
+        issues.append("No adapter for ambiguous or mixed runtime technologies.")
+    if not systems.intersection({"qmake", "CMake"}):
+        issues.append("No supported project description detected.")
+    if not facts["complete"]:
+        issues.append("Incomplete inspection. Resolve file limits or unreadable inputs.")
+    if facts["resource_hints"]:
+        issues.append("Unverified external resources. Native actions are blocked.")
     return {
-        "supported": eligible,
-        "resource_hints": [resource.kind.value for resource in analysis.resources],
-        "classification": analysis.classification,
-        "build_systems": list(analysis.build_systems),
-        "qt_version": analysis.qt_version or "unspecified",
-        "controls": sorted({widget.class_name for widget in analysis.widgets}),
-        "forms": len(analysis.ui_files),
-        "connections": len(analysis.signal_slot_connections),
-        "resources": len(analysis.resources),
-        "dependencies": len(analysis.third_party_dependencies),
-        "adapters": ["Windows UI Automation"] if eligible else [],
+        **facts,
+        "supported": not issues,
+        "qt_version": " / ".join(facts.get("qt_majors", [])) or "unknown until runtime",
+        "adapters": [adapter.module + " UI Automation"] if adapter else [],
+        "actions": list(adapter.actions) if adapter else [],
         "limitations": [
-            "Running Qt 5/6 Widgets only. Kit and build unverified. "
-            "One accessible Button invocation and changed Text per row."
-            if eligible
-            else "Requires a Widgets-only qmake or CMake. QML is blocked.",
-            "No hardware, custom controls, keyboard, dialogs, navigation or signal verification.",
+            *issues,
+            *([adapter.requirement] if adapter else []),
+            "Runtime verification required. No kit, hardware, custom gesture or signal tests.",
         ],
+        "blockers": issues,
     }
 
 
-def unsupported(item: Any) -> str:
+def project_reference(facts: dict[str, Any]) -> dict[str, Any]:
+    return {key: facts[key] for key in ("classification", "supported", "adapters")}
+
+
+def _text(value: Any) -> bool:
+    return (
+        isinstance(value, str) and bool(value.strip()) and len(value) <= 512 and "\x00" not in value
+    )
+
+
+def unsupported(item: Any, adapter: DesktopAdapter | None = None) -> str:
     if (
         item.status.value != "EXECUTABLE"
-        or len(item.instructions) != 1
-        or len(item.assertions) != 1
+        or not 1 <= len(item.instructions) <= 8
+        or not 1 <= len(item.assertions) <= 8
     ):
-        return "Provide one click and one assertion. This adapter has no AI planning."
+        return "Requires 1-8 structured actions and 1-8 independent text assertions."
     if resource_hints(item.description) or "hardware" in item.description.lower():
         return "External hardware or resource prerequisite is unverified."
-    if item.diagnostics:
-        return "Review CSV diagnostics before execution."
-    if item.preconditions or item.dependencies or item.test_cases:
-        return "Dependent steps, preconditions and compound tests are unsupported."
-    step, check = item.instructions[0], item.assertions[0]
-    if set(step) != {"action", "target"} or step.get("action") != "click":
-        return "Only a single click is supported."
-    if set(check) != {"target", "property", "operator", "expected"} or (
-        check["property"],
-        check["operator"],
-    ) != ("text", "equals"):
-        return "Only exact text equality is supported."
-    if not all(
-        isinstance(x, str) and x.strip() and len(x) <= 512
-        for x in (step["target"], check["target"], check["expected"])
+    if item.diagnostics or item.preconditions or item.dependencies or item.test_cases:
+        return "Review CSV diagnostics, dependencies or compound test cases."
+    for step in item.instructions:
+        action = step.get("action")
+        allowed = {"action", "target", "value"} if action == "set_text" else {"action", "target"}
+        if (
+            action not in (adapter.actions if adapter else ("click", "set_text"))
+            or set(step) != allowed
+            or not _text(step.get("target"))
+            or (action == "set_text" and not _text(step.get("value")))
+        ):
+            return "Requires a supported click or set_text and an exact AutomationId."
+    seen = set()
+    for check in item.assertions:
+        if (
+            set(check) != {"target", "property", "operator", "expected"}
+            or check.get("property") != "text"
+            or check.get("operator") != "equals"
+            or not _text(check.get("target"))
+            or not _text(check.get("expected"))
+            or check["target"] in seen
+        ):
+            return "Requires distinct targets and explicit exact text expectations."
+        seen.add(check["target"])
+    if item.expected_behavior and (
+        len(item.assertions) != 1 or item.expected_behavior != item.assertions[0]["expected"]
     ):
-        return "Missing or invalid accessibility IDs or expected text."
-    if item.expected_behavior and item.expected_behavior != check["expected"]:
         return "Review conflicting expected behavior and assertion."
     return ""
 
@@ -92,11 +150,29 @@ def _bridge(payload: dict[str, Any]) -> tuple[str, Any]:
     return value["state"], value["detail"]
 
 
-def digest(root: Path) -> str:
-    files = fingerprint(root)
-    if not files:
-        raise ValueError("No source files available for verification")
-    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+def candidates(root: Path) -> list[dict[str, Any]]:
+    """Only list visible processes belonging to this project. Never invoke a control."""
+    state, found = _bridge({"discoveryRoot": str(root)})
+    if state != "CANDIDATES" or not isinstance(found, list):
+        raise ValueError("Cannot check running Windows applications")
+    result = []
+    for item in found:
+        exe = Path(item["path"])
+        if exe.is_file() and exe.resolve(strict=True).is_relative_to(root):
+            result.append({"pid": int(item["pid"]), "name": exe.name})
+    return result
+
+
+def requested_ids(prompt: str, requirements: Any) -> list[str]:
+    """Only an explicit scope can narrow a reviewed CSV."""
+    if not prompt.strip().startswith("/"):
+        return []
+    command, _, argument = prompt.strip().partition(" ")
+    ids = list(dict.fromkeys(filter(None, re.split(r"[,\s]+", argument))))
+    known = {row.requirement_id for row in requirements.requirements}
+    if command != "/only" or not ids or not set(ids) <= known:
+        raise ValueError("Use /only followed by existing CSV requirement IDs.")
+    return ids
 
 
 def execute(
@@ -108,26 +184,48 @@ def execute(
     progress: Callable[[dict[str, Any]], None],
 ) -> dict[str, Any]:
     start = time.monotonic()
-    before = digest(root)
-    requirements = load_requirements(csv)
+    baseline = record["analysis"].get("source_fingerprint")
+    try:
+        before = digest(root)
+        requirements = load_requirements(csv)
+    except (ValueError, OSError) as exc:
+        raise InvalidInput("Cannot verify project or CSV") from exc
+    adapter = ADAPTERS.get(record["analysis"].get("classification", ""))
     if requirements.diagnostics or reviewed != requirements.fingerprint:
-        raise ValueError("CSV changed before dispatch")
+        raise InvalidInput("CSV changed before dispatch")
     rows: list[dict[str, Any]] = []
+    if baseline and before != baseline:
+        raise InvalidInput("Source changed before dispatch")
     issue = ""
     identity: dict[str, Any] = {}
     try:
+        if adapter is None:
+            raise ValueError("No runtime adapter")
         state, info = _bridge({"pid": pid})
         if state != "READY":
             issue = str(info)
+        elif not adapter.accepts(info, record["analysis"].get("qt_majors", [])):
+            issue = "Runtime technology or Qt major differs from the inspected project."
         elif not Path(info["path"]).resolve(strict=True).is_relative_to(root):
             issue = "Selected process executable is outside this project."
         else:
-            identity = {"pid": pid, "stamp": info["stamp"], "path": info["path"]}
+            identity = {
+                "pid": pid,
+                "stamp": info["stamp"],
+                "path": info["path"],
+                "module": adapter.module,
+                "major": info["major"],
+            }
             record["analysis"]["qt_runtime"] = info["qt"] or "unknown"
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         issue = "Could not verify running application before dispatch."
     uncertain = False
-    for index, item in enumerate(requirements.requirements, 1):
+    invalid = False
+    selected = set(record.get("selected_ids", []))
+    planned = [
+        row for row in requirements.requirements if not selected or row.requirement_id in selected
+    ]
+    for index, item in enumerate(planned, 1):
         progress(
             {
                 **record,
@@ -135,12 +233,14 @@ def execute(
                     {
                         "stage": "Execute",
                         "status": "started",
-                        "message": f"Checking {index} of {len(requirements.requirements)}",
+                        "message": f"Checking {index} of {len(planned)}",
                     }
                 ],
             }
         )
-        reason = unsupported(item) or record.get("prerequisite") or issue
+        reason = unsupported(item, adapter) or record.get("prerequisite") or issue
+        if invalid:
+            reason = "Integrity check failed. Execution stopped."
         if uncertain:
             reason = "Stopped after uncertain action. Reconcile manually."
         elif time.monotonic() - start > 50:
@@ -160,19 +260,44 @@ def execute(
         }
         rows.append(row)
         if not reason:
-            button = item.instructions[0]["target"]
-            label = item.assertions[0]["target"]
             try:
-                state, value = _bridge({**identity, "button": button, "label": label})
+                invalid = digest(root) != before or load_requirements(csv).fingerprint != reviewed
+            except (OSError, ValueError):
+                invalid = True
+            if invalid:
+                row["diagnostics"] = ["Integrity check failed before action."]
+                continue
+            if time.monotonic() - start > 50:
+                row["diagnostics"] = ["Execution budget exhausted before dispatch."]
+                continue
+            targets = [check["target"] for check in item.assertions]
+            try:
+                state, value = _bridge(
+                    {**identity, "steps": list(item.instructions), "outputs": targets}
+                )
             except Exception:
                 state, value = "UNKNOWN_OUTCOME", "Lost UI Automation response."
-            if state == "OBSERVED" and isinstance(value, str) and value:
-                row.update(
-                    actual=value,
-                    status="PASS" if value == expected else "FAIL",
-                    evidence_reference=f"UIA Button {button} invoked, Text {label} stabilized.",
-                )
-                continue
+            if state == "OBSERVED":
+                if (
+                    isinstance(value, list)
+                    and len(value) == len(targets)
+                    and all(_text(v) for v in value)
+                ):
+                    observed = value[0] if len(value) == 1 else value
+                    row.update(
+                        actual=observed,
+                        status="PASS" if observed == expected else "FAIL",
+                        evidence_reference=(
+                            f"{identity['module']} UIA: "
+                            + ", ".join(
+                                step["action"] + " " + step["target"] for step in item.instructions
+                            )
+                            + ". Stable text: "
+                            + ", ".join(targets)
+                        ),
+                    )
+                    continue
+                state, value = "UNKNOWN_OUTCOME", "Missing or incomplete UI observations."
             if state != "BLOCKED":
                 uncertain = True
                 row["status"] = "UNKNOWN_OUTCOME"
@@ -184,13 +309,13 @@ def execute(
         oracle_after = load_requirements(csv).fingerprint
     except Exception:
         record["diagnostics"] = ["Could not complete integrity verification."]
-    if after != before or reviewed != oracle_after:
+    if invalid or after != before or reviewed != oracle_after:
         for row in rows:
             if row["status"] != "UNKNOWN_OUTCOME":
                 row["status"] = "BLOCKED"
             row["diagnostics"].append("Source or CSV integrity verification failed.")
         record["diagnostics"] = ["Source or CSV integrity verification failed."]
-        status = "FAIL"
+        status = "INVALID"
     elif uncertain:
         status = "UNKNOWN_OUTCOME"
     elif any(row["status"] == "FAIL" for row in rows):

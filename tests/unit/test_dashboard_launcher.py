@@ -7,7 +7,7 @@ from dna.dashboard import launcher
 def test_older_or_forged_dashboard_cannot_receive_project(monkeypatch, tmp_path):
     token = tmp_path / "token"
     token.write_text("1" * 64)
-    for version in [None, 2]:
+    for version in [None, 2, 3]:
         response = Mock()
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)

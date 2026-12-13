@@ -11,3 +11,14 @@
 .desktop-options { display:flex; flex-wrap:wrap; gap:12px; font-size:13px; align-items:center; }
 .desktop-options input { accent-color:#ff7a18; }
 #process-id { width:105px; background:#111; color:white; border:1px solid #555; padding:6px; border-radius:6px; }
+
+.dna-capabilities:not(:empty) { padding:14px; border:1px solid #363636; border-radius:10px; background:#121212; }
+.dna-capabilities strong,.dna-capabilities summary { color:#ff8a38; }
+.dna-capabilities summary { cursor:pointer; margin:8px 0; }
+.dna-capabilities details[open] { overflow:auto; max-height:200px; }
+.inspection-tally { display:flex; flex-wrap:wrap; gap:6px; margin:9px 0; }
+.inspection-tally span { padding:4px 8px; border-radius:6px; background:#262626; color:#eee; }
+#view-chat .chat-panel { margin-bottom:20px; }
+
+#chat.no-project :is(.composer, .desktop-options, .composer-footer label, .timing-line) { display:none; }
+#chat.no-project .empty-chat { min-height:220px; }

@@ -36,7 +36,7 @@ python -m dna test --project <qt-project> --plan <plan.json> --module authentica
 
 Other commands include `dna capabilities`, `dna adapters list`, `dna suites list`, and `dna report --run-id <run-id>`. The default native suite registry is empty; the two-button and calculator native suites are validation fixtures only. See [Windows setup](docs/setup.md) for toolchain configuration.
 
-Start the local browser UI with `python -m dna dashboard`. Desktop tests now attach to a running Windows Qt Widgets process via UI Automation. The default engine blocks the older source-staging adapter. For the current limits and installation steps, see [the dashboard guide](docs/dashboard.md) for project/chat/report history, and [Qt Creator connection](docs/qtcreator.md) to install the DNA action and hand off the active project.
+Start the local browser UI with `python -m dna dashboard`. Select a project for read-only inspection. Separate Qt Widgets and Qt Quick adapters require a verified Windows UI Automation runtime before executing a reviewed CSV. The default engine blocks the older source-staging adapter. For the current limits and installation steps, see [the dashboard guide](docs/dashboard.md) for project/chat/report history, and [Qt Creator connection](docs/qtcreator.md) to install the DNA action and hand off the active project.
 
 ## Architecture and verification
 

@@ -1,4 +1,4 @@
-# Qt Creator connection for DNA 0.2.0
+# Qt Creator connection for DNA 0.3.0
 
 The integration targets the Windows Qt Creator **21.0.0** Lua runtime. The installed developer reference documents `editors.text.currentChanged`, `TextEditor.currentEditor()`, `Gui.ToolButton` and `insertExtraToolBarWidget(TextEditor.Side.Right, ...)`. The logo belongs to a **text editor toolbar**. Open a source file in Edit mode. Designer and empty workspaces have no such toolbar. No C++ plugin SDK was found locally. Other versions and platforms remain unverified.
 
@@ -9,7 +9,7 @@ Use a local Python 3.12 environment with the dependencies in `pyproject.toml`. F
 ```powershell
 py -3.12 -m venv .venv
 $envRoot = (Resolve-Path .\.venv).Path
-& "$envRoot\Scripts\python.exe" -m pip install --no-index --find-links .\wheelhouse --upgrade .\dna_data_north_agents-0.2.0-py3-none-any.whl
+& "$envRoot\Scripts\python.exe" -m pip install --no-index --find-links .\wheelhouse --upgrade .\dna_data_north_agents-0.3.0-py3-none-any.whl
 $installer = "$envRoot\share\dna\scripts\install_qtcreator_plugin.ps1"
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $installer -DnaExecutable "$envRoot\Scripts\dna.exe"
 ```
@@ -30,7 +30,7 @@ Removal checks the recorded hashes and removes only the four installed DNA files
 
 ## Handoff and troubleshooting
 
-The external tool expands `%{CurrentProject:Path}` and runs `dashboard-open --project` with the project root. The launcher probes API version 2 and a fresh signed challenge over IPv4 loopback, with proxies and redirects disabled. It skips occupied incompatible ports in the range 8765 through 8774. A compatible server receives the path via an authenticated POST. Only local identifiers appear in the browser URL. The launcher asks the default browser to open the chat. Browser tab reuse depends on browser policy.
+The external tool expands `%{CurrentProject:Path}` and runs `dashboard-open --project` with the project root. The launcher probes API version 3 and a fresh signed challenge over IPv4 loopback, with proxies and redirects disabled. It skips occupied incompatible ports in the range 8765 through 8774. A compatible server receives the path via an authenticated POST. Only local identifiers appear in the browser URL. The launcher asks the default browser to open the chat. Browser tab reuse depends on browser policy.
 
 The installed IDE's `qtc.extensionsystem*=true` diagnostic identified these paths.
 
@@ -40,4 +40,4 @@ The installed IDE's `qtc.extensionsystem*=true` diagnostic identified these path
 
 Check `%APPDATA%\QtProject\qtcreator\externaltools\dna_dashboard.xml` and the plugin status if the action is missing. Avoid restarting an IDE that has unsaved edits.
 
-An isolated profile passed installation, update and uninstall. A loopback test checked fresh chats for successive handoffs with browser opening intercepted. The user extension was updated. The live toolbar, Qt Creator macro expansion, click, browser display and restart still require visual acceptance.
+An isolated profile passed installation, update and uninstall. Tests checked the toolbar declaration, action ID, external-tool template, simulated macro expansion for paths containing spaces, fresh chats and authenticated loopback handoff with browser opening intercepted. The user extension was updated. The live toolbar, Qt Creator macro expansion, click, browser display and restart still require visual acceptance.

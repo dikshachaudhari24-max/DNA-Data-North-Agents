@@ -46,9 +46,11 @@ def _report_lines(record: dict[str, Any]) -> list[str]:
         *_wrap("Session", record.get("session_id")),
         *_wrap("Run", record.get("run_id")),
         *_wrap("Status", record.get("status")),
+        *_wrap("Mode", record.get("mode")),
         *_wrap("Project", record.get("project_name")),
         *_wrap("Started UTC", record.get("started_at")),
         *_wrap("Elapsed seconds", record.get("elapsed_seconds")),
+        *_wrap("Build descriptions", record.get("analysis", {}).get("build_systems")),
         *_wrap("Runtime Qt", record.get("analysis", {}).get("qt_runtime")),
         *[
             line

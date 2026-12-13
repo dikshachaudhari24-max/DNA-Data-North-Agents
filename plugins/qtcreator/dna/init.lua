@@ -27,6 +27,7 @@ local function setup()
     Action.create("DNA.OpenDashboard", {
         text = "Open DNA Dashboard",
         icon = icon,
+        toolTip = "DNA - Inspect the active project in a new chat",
         defaultKeySequences = { "Ctrl+Alt+D" },
         containers = { "QtCreator.Menu.Tools" },
         onTrigger = openDashboard,

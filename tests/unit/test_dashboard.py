@@ -103,6 +103,7 @@ def test_chat_delete_removes_only_its_pdf_and_uploaded_copy(dashboard_server) ->
         {
             "path": str(original_csv.resolve()),
             "fingerprint": load_requirements(original_csv).fingerprint,
+            "retain": True,
         },
     ) as response:
         first_attachment = json.loads(response.read())["attachment"]
@@ -111,6 +112,7 @@ def test_chat_delete_removes_only_its_pdf_and_uploaded_copy(dashboard_server) ->
         {
             "path": str(original_csv.resolve()),
             "fingerprint": load_requirements(original_csv).fingerprint,
+            "retain": True,
         },
     ) as response:
         second_attachment = json.loads(response.read())["attachment"]
@@ -529,7 +531,8 @@ def test_dashboard_runs_in_place_and_persists_only_summary(dashboard_server, mon
     source = ROOT / "fixtures" / "requirements" / "temperature_requirements.csv"
     before = fingerprint(root)
     with _post(base + "/api/connect", {"application": str(root)}) as response:
-        project = json.load(response)["project"]
+        connected = json.load(response)
+        project = connected["project"]
     started = threading.Event()
     release = threading.Event()
 
@@ -547,6 +550,7 @@ def test_dashboard_runs_in_place_and_persists_only_summary(dashboard_server, mon
         "chat_id": project["default_chat"]["chat_id"],
         "trusted_application": True,
         "process_id": 1,
+        "source_fingerprint": connected["analysis"]["source_fingerprint"],
         "requirements_fingerprint": load_requirements(source).fingerprint,
     }
     with pytest.raises(HTTPError):
@@ -679,3 +683,147 @@ def test_chat_deletion_preserves_unowned_files(dashboard_server):
     with urlopen(request, timeout=5) as response:
         assert response.status == 200
     assert other.read_text() == "keep"
+
+
+def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, monkeypatch):
+    import csv
+    from urllib.parse import parse_qs, urlsplit
+    from uuid import uuid4
+
+    from dna.dashboard import launcher
+    from dna.services import desktop
+
+    settings = Settings(workspace_dir=tmp_path / "workspaces", report_dir=tmp_path / "reports")
+    monkeypatch.setattr(launcher, "dashboard_settings", lambda settings, **kwargs: settings)
+    urls = []
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url, **kwargs: urls.append(url))
+    monkeypatch.setattr(DashboardHTTPServer, "_refresh_model_status_async", lambda self: None)
+    server = DashboardHTTPServer(("127.0.0.1", 0), settings)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    marker = uuid4().hex
+    try:
+        import shlex
+        import xml.etree.ElementTree as ET
+
+        plugin = ROOT.parent / "plugins" / "qtcreator" / "dna"
+        tool = ET.parse(plugin / "dna_dashboard.xml").getroot()
+        lua = (plugin / "init.lua").read_text(encoding="utf8")
+        assert "insertExtraToolBarWidget(TextEditor.Side.Right" in lua
+        assert "onClicked = openDashboard" in lua
+        assert 'Action.trigger("Tools.External.' + tool.attrib["id"] + '")' in lua
+        args = tool.findtext("executable/arguments")
+        for module in ["Widgets", "Quick"]:
+            project = tmp_path / ("project " + uuid4().hex)
+            project.mkdir()
+            filename = project / "CMakeLists.txt"
+            filename.write_text(f"find_package(Qt6 REQUIRED COMPONENTS {module})\n# {marker}")
+            before = filename.read_bytes()
+            expanded = shlex.split(args.replace("%{CurrentProject:Path}", project.as_posix()))
+            assert expanded[:2] == ["dashboard-open", "--project"]
+            assert Path(expanded[2]) == project
+            launcher.open_dashboard(Path(expanded[2]), settings, port=server.server_port)
+            query = parse_qs(urlsplit(urls[-1]).query)
+            pid, chat = query["project"][0], query["chat"][0]
+            assert server.library.project(pid)["source_path"] == str(project)
+            assert server.library.chat(chat)["project_id"] == pid
+            assert not server.library.chat_resources(chat)["runs"]
+            with _post(base + f"/api/projects/{pid}/analysis", {}) as response:
+                facts = json.load(response)
+            assert facts["classification"] == "Qt " + module
+            assert facts["counts"]["analyzed"] == 1
+            assert facts["evidence"][0]["file"] == filename.name
+            assert marker not in json.dumps(facts)
+            assert "evidence" not in server.library.project(pid)["compatibility"]
+            assert filename.read_bytes() == before and list(project.iterdir()) == [filename]
+        assert len(server.library.projects()) == 2 and not server.library.reports()
+        # Only the simulated bridge is used. No application is started.
+        source = tmp_path / "reviewed.csv"
+        expected = uuid4().hex
+        with source.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["requirement_id", "description", "instructions", "assertions"])
+            writer.writerow(
+                [
+                    uuid4().hex,
+                    "Compare output",
+                    json.dumps([dict(action="click", target=uuid4().hex)]),
+                    json.dumps(
+                        [
+                            dict(
+                                target=uuid4().hex,
+                                property="text",
+                                operator="equals",
+                                expected=expected,
+                            )
+                        ]
+                    ),
+                ]
+            )
+        with _post(
+            base + "/api/requirements/preview", {"path": str(source), "project_id": pid}
+        ) as response:
+            preview = json.load(response)
+        with pytest.raises(HTTPError):
+            _post(
+                base + f"/api/chats/{chat}/attachments",
+                {"path": str(source), "fingerprint": preview["fingerprint"]},
+            )
+        calls = []
+
+        def probe(message):
+            calls.append(message)
+            if "steps" in message:
+                assert expected not in json.dumps(message)
+                return "OBSERVED", [expected]
+            return "READY", dict(
+                path=str(filename), stamp="mock", module=module, major="6", qt="mock"
+            )
+
+        monkeypatch.setattr(desktop, "_bridge", probe)
+        payload = {
+            "application": str(project),
+            "requirements": str(source),
+            "chat_id": chat,
+            "project_id": pid,
+            "trusted_application": True,
+            "oracle_confirmed": True,
+            "process_id": 1,
+            "prompt": "Check reviewed instructions",
+            "requirements_fingerprint": preview["fingerprint"],
+            "source_fingerprint": "0" * 64,
+        }
+        with pytest.raises(HTTPError):
+            _post(base + "/api/runs", payload)
+        assert not calls
+        payload["source_fingerprint"] = preview["analysis"]["source_fingerprint"]
+        with _post(base + "/api/runs", payload) as response:
+            session = json.load(response)["session_id"]
+        server._active_run.result(timeout=5)
+        with urlopen(base + f"/api/chats/{chat}", timeout=5) as response:
+            run = json.load(response)["runs"][0]
+        assert run["status"] == "PASS" and run["requirement_results"][0]["actual"] == expected
+        assert not list(server.library.data_root.rglob("*.csv"))
+        assert filename.read_bytes() == before and list(project.iterdir()) == [filename]
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == preview["fingerprint"]
+        assert marker.encode() not in server.library.database.read_bytes()
+        assert not settings.workspace_dir.exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
+    restarted = DashboardHTTPServer(("127.0.0.1", 0), settings)
+    thread = threading.Thread(target=restarted.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urlopen(
+            f"http://127.0.0.1:{restarted.server_port}/api/runs/{session}/report.pdf", timeout=5
+        ) as response:
+            pdf = response.read()
+        assert pdf.startswith(b"%PDF") and expected.encode() in pdf and marker.encode() not in pdf
+        assert len(calls) == 2
+    finally:
+        restarted.shutdown()
+        restarted.server_close()
+        thread.join(2)
