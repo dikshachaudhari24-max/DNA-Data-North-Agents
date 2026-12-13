@@ -1,0 +1,440 @@
+{
+  "run_id": "agent_59739e6d644d44869d02d106559715de",
+  "status": "COMPLETED",
+  "stage": "done",
+  "project": "D:\\DNA\\tests\\fixtures\\qt_temperature_app",
+  "project_fingerprint": "fffbf9a5f45bdc822fa16ff5750b2439d4ac1a522ada6c3b67f77118c7015d8f",
+  "requirements": "D:\\DNA\\tests\\fixtures\\requirements\\temperature_requirements.csv",
+  "requirements_fingerprint": "de94bab8fb23953973850534329d2e44c4601f7ea75a24b87810994a9d0e1c5f",
+  "planner": "deterministic",
+  "error": null,
+  "error_stage": null,
+  "report": {
+    "run_id": "run_55f850d0a393427bb8bf44e28c59d5cf",
+    "project": "D:\\DNA\\tests\\fixtures\\qt_temperature_app",
+    "requirement_source": "D:\\DNA\\tests\\fixtures\\requirements\\temperature_requirements.csv",
+    "requirement_fingerprint": "de94bab8fb23953973850534329d2e44c4601f7ea75a24b87810994a9d0e1c5f",
+    "scope": {
+      "phase": null,
+      "module": null,
+      "priority": null,
+      "group": null,
+      "requirement_ids": []
+    },
+    "total_requirements": 1,
+    "valid_requirements": 1,
+    "invalid_requirements": 0,
+    "selected_requirements": 1,
+    "unselected_requirements": 0,
+    "generated_tests": 1,
+    "functional_tests": {
+      "planned": 1,
+      "attempted": 0,
+      "executed": 0,
+      "passed": 0,
+      "failed": 0,
+      "errors": 0,
+      "blocked": 1,
+      "skipped": 0,
+      "not_run": 0,
+      "inconclusive": 0,
+      "pass_rate": null
+    },
+    "source_integrity": "verified",
+    "oracle_integrity": "verified",
+    "requirement_results": [
+      {
+        "requirement_id": "REQ_TEMP_001",
+        "source_row": 2,
+        "phase": "1",
+        "module": "conversion",
+        "category": "INPUT_VALIDATION",
+        "status": "BLOCKED",
+        "test_ids": [
+          "T_REQ_TEMP_001_96faa908"
+        ],
+        "expected": [
+          "0.0 °C",
+          "32"
+        ],
+        "actual": null,
+        "actual_observations": {},
+        "evidence_reference": [],
+        "diagnostics": []
+      }
+    ],
+    "planning_diagnostics": [],
+    "local_inference": {
+      "planner": "deterministic",
+      "provider": "ollama",
+      "model": "qwen3.5:4b-q4_K_M",
+      "model_calls": 0,
+      "local_only": true,
+      "cloud_fallback": false
+    },
+    "module_results": {
+      "conversion": [
+        "BLOCKED"
+      ]
+    },
+    "phase_results": {
+      "1": [
+        "BLOCKED"
+      ]
+    },
+    "traceability": {
+      "REQ_TEMP_001": [
+        "T_REQ_TEMP_001_96faa908"
+      ]
+    },
+    "artifacts": {
+      "workspace": "D:\\DNA\\workspaces\\run_55f850d0a393427bb8bf44e28c59d5cf",
+      "oracle": "planning/protected_oracle.json"
+    },
+    "input_integrity": "verified",
+    "report_path": "D:\\DNA\\workspaces\\run_55f850d0a393427bb8bf44e28c59d5cf\\reports\\requirement_report.json"
+  },
+  "inspection": {
+    "root": "D:\\DNA\\tests\\fixtures\\qt_temperature_app",
+    "classification": "Qt Widgets",
+    "files": {
+      "cpp": [
+        "main.cpp",
+        "temperaturewindow.cpp"
+      ],
+      "headers": [
+        "temperaturewindow.h"
+      ],
+      "ui": [],
+      "pro": [
+        "TemperatureConverter.pro"
+      ],
+      "pri": [],
+      "cmake": [],
+      "qml": [],
+      "qrc": [],
+      "tests": []
+    },
+    "build_systems": [
+      "qmake"
+    ],
+    "entry_points": [
+      "main.cpp"
+    ],
+    "warnings": [],
+    "inspected_directories": 1
+  },
+  "events": [
+    {
+      "event_id": "evt_3da77cf9ab1049b0a12da258d4c95f99",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "RUN_STARTED",
+      "stage": "mcp_startup",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:24.619713Z",
+      "message": "Agent run started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_2f0712e6e9434057a55acf90fc997580",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_STARTUP_STARTED",
+      "stage": "mcp_startup",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:24.619713+00:00",
+      "message": "Stage started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_88dfddb66b224252804a921729e12fac",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_STARTUP_COMPLETED",
+      "stage": "mcp_startup",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:24.664052+00:00",
+      "message": "Stage completed in 46.0ms",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_b16f791433db478d8950f0320bacb3a3",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_INITIALIZE_STARTED",
+      "stage": "mcp_initialize",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:24.664052+00:00",
+      "message": "Stage started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_6bc54f3efdd1416eb3edc98b1906fac5",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_INITIALIZE_COMPLETED",
+      "stage": "mcp_initialize",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.275425+00:00",
+      "message": "Stage completed in 3610.0ms",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_ad194d923fd94599a7cf395933a5b997",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOL_DISCOVERY_STARTED",
+      "stage": "mcp_tool_discovery",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.275425+00:00",
+      "message": "Stage started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_3ce3da759da0482a8056220e2237a639",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOL_DISCOVERY_COMPLETED",
+      "stage": "mcp_tool_discovery",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.284647+00:00",
+      "message": "Stage completed in 15.0ms",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_2de2ac4119a94830a4bd5b8b84e69e83",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOLS_DISCOVERED",
+      "stage": "mcp_tool_discovery",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.284647+00:00",
+      "message": "Approved tools discovered: execute_requirement_batch, inspect_application",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_dba080b3e4354defbeb4e4d6477bea39",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "PREFLIGHT_STARTED",
+      "stage": "preflight",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.367987Z",
+      "message": "Input validation started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_53769c2e7c844681a73fa3897afe0c26",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "PREFLIGHT_COMPLETED",
+      "stage": "preflight",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.377771Z",
+      "message": "Input contracts validated",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_7cf434b583d148df84ed13c735b9208a",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "INSPECTION_STARTED",
+      "stage": "inspection",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.378563Z",
+      "message": "MCP application inspection started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_d51564ead4c046a48e5562fb815dbf2e",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOL_CALL_STARTED",
+      "stage": "mcp_call:inspect_application",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.378563+00:00",
+      "message": "Approved MCP tool call started (10.00s limit)",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_dfb99b7df3e542b1ae445c56274b517b",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOL_CALL_COMPLETED",
+      "stage": "mcp_call:inspect_application",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.412069+00:00",
+      "message": "MCP tool call completed in 31.0ms",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_f33415024d474c67a8afabbcc4eb44e2",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "APPLICATION_INSPECTED",
+      "stage": "inspection",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.412069Z",
+      "message": "Qt project inventory collected",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_cd06f79527f845e8816968eca7bde7ba",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "DETERMINISTIC_PLANNING_STARTED",
+      "stage": "planning",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:28.445415Z",
+      "message": "Planning mode selected: deterministic",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_8c3163753f5f42428b5f64c5361e0569",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "BATCH_EXECUTION_STARTED",
+      "stage": "execution",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.449114Z",
+      "message": "Requirement batch MCP call started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_68836879959847778fb232387a13afc9",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOL_CALL_STARTED",
+      "stage": "mcp_call:execute_requirement_batch",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.449114+00:00",
+      "message": "Approved MCP tool call started (960.00s limit)",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_4194e7261807482eaa4e2293f04b23ea",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_BATCH_EXECUTION_STARTED",
+      "stage": "batch_execution",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.479000+00:00",
+      "message": "Requirement batch execution started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_8e378aec91424468b254c96661d99875",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_TOOLCHAIN_CHECK_STARTED",
+      "stage": "toolchain_check",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:28.631125+00:00",
+      "message": "Git and Qt toolchain discovery started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_8893ec2167d54cd4aebf99c2e8028737",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_GIT_PROBE_STARTED",
+      "stage": "git_probe",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:39.740567+00:00",
+      "message": "Git version probe started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_ff484e0574104ff59a87ebdd55fcfd3e",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_GIT_PROBE_COMPLETED",
+      "stage": "git_probe",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:39.952006+00:00",
+      "message": "Git probe status=installed; exit=0; duration_ms=187.0",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_d0ced947ce574f8ca3e2a8005fceecf0",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_TOOLCHAIN_CHECK_COMPLETED",
+      "stage": "toolchain_check",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.016437+00:00",
+      "message": "Toolchain check finished: git=installed, qmake=launch_failed, validation=launch_failed",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_daa91b4a68154b2585b232ee7389e0ae",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_BUILD_STARTED",
+      "stage": "build",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:41.176753+00:00",
+      "message": "qmake and MinGW build started",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_af27f811e1154249b185449ea224303c",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_BUILD_FAILED",
+      "stage": "build",
+      "status": "failed",
+      "timestamp": "2026-12-13T08:45:41.194071+00:00",
+      "message": "Build status=blocked; stage=toolchain_validation; duration_ms=0.0",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_6b04d038f71e4d38908a8b1c922c06e1",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "NATIVE_BATCH_EXECUTION_COMPLETED",
+      "stage": "batch_execution",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.367572+00:00",
+      "message": "Requirement batch completed; tests=1",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_a2a18a2ac2324f64bb49669d2961a029",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_TOOL_CALL_COMPLETED",
+      "stage": "mcp_call:execute_requirement_batch",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.374854+00:00",
+      "message": "MCP tool call completed in 12937.0ms",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_169cadf2087f44d98ba01bdbf3905594",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "BATCH_EXECUTION_COMPLETED",
+      "stage": "execution",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.374854Z",
+      "message": "Requirement batch response reconciled",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_b0d829456c5c406ba47a043176bc5002",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "REPORT_GENERATED",
+      "stage": "execution",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.374854Z",
+      "message": "Requirement batch execution and independent reporting completed",
+      "artifact_ref": "D:\\DNA\\workspaces\\run_55f850d0a393427bb8bf44e28c59d5cf\\reports\\requirement_report.json"
+    },
+    {
+      "event_id": "evt_d34fbedd737e47f2ba7c3cbf80a59b87",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "RUN_COMPLETED",
+      "stage": "finalize",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.471753Z",
+      "message": "Run finished with status COMPLETED",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_2e6fa6e274924f8ea6f47000d4fd3439",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_CLEANUP_STARTED",
+      "stage": "mcp_cleanup",
+      "status": "started",
+      "timestamp": "2026-12-13T08:45:41.480306+00:00",
+      "message": "Closing MCP session and child",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_5588c56e3e8147689f4e4a73bbdc0f62",
+      "run_id": "agent_59739e6d644d44869d02d106559715de",
+      "type": "MCP_CLEANUP_COMPLETED",
+      "stage": "mcp_cleanup",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:41.773965+00:00",
+      "message": "MCP session and child closed in 297.0ms",
+      "artifact_ref": null
+    }
+  ],
+  "checkpoint_durability": "atomic local JSON terminal checkpoint; active graph recovery is not supported"
+}
