@@ -14,16 +14,16 @@ from uuid import uuid4
 from dna.core.config import Settings
 
 
-def dashboard_settings(settings: Settings) -> Settings:
+def dashboard_settings(settings: Settings, *, production: bool = False) -> Settings:
     """Resolve relative dashboard storage outside whichever target project is open."""
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "DNA"
     else:
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "dna"
     updates: dict[str, Path] = {}
-    if not settings.workspace_dir.is_absolute():
+    if production or not settings.workspace_dir.is_absolute():
         updates["workspace_dir"] = base / "workspaces"
-    if not settings.report_dir.is_absolute():
+    if production or not settings.report_dir.is_absolute():
         updates["report_dir"] = base / "reports"
     return settings.model_copy(update=updates) if updates else settings
 
@@ -154,7 +154,7 @@ class DashboardLibrary:
             if "attachment_id" not in report_columns:
                 db.execute("ALTER TABLE reports ADD COLUMN attachment_id TEXT")
             version = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if version > 2:
+            if version > 3:
                 raise RuntimeError(
                     f"Dashboard database schema {version} is newer than this DNA version supports"
                 )
@@ -162,16 +162,26 @@ class DashboardLibrary:
                 db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(1, ?)", (_now(),))
             if version < 2:
                 db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(2, ?)", (_now(),))
-            db.execute("PRAGMA user_version = 2")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS summaries "
+                "(session_id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+            )
+            db.execute("PRAGMA user_version = 3")
 
     def chat_root(self, chat_id: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{32}", chat_id):
             raise ValueError("Invalid chat identifier")
-        root = (self.data_root / "chats").resolve()
-        target = (root / chat_id).resolve()
-        if root not in target.parents:
+        root = self.data_root / "chats"
+        target = root / chat_id
+        if target.resolve() != target:
             raise ValueError("Chat storage path is outside DNA's data directory")
         return target
+
+    def owned_dir(self, chat_id: str, name: str) -> Path:
+        path = self.chat_root(chat_id) / name
+        if name not in {"attachments", "reports"} or path.resolve() != path:
+            raise ValueError("Unsafe attachment directory")
+        return path
 
     def _migrate_legacy_reports(self) -> None:
         with self._connect() as db:
@@ -552,6 +562,11 @@ class DashboardLibrary:
         with self._connect() as db:
             db.execute("DELETE FROM messages WHERE chat_id=?", (chat_id,))
             db.execute("DELETE FROM reports WHERE chat_id=?", (chat_id,))
+            db.execute(
+                "DELETE FROM summaries WHERE session_id IN "
+                "(SELECT session_id FROM runs WHERE chat_id=?)",
+                (chat_id,),
+            )
             db.execute("DELETE FROM runs WHERE chat_id=?", (chat_id,))
             db.execute("DELETE FROM attachments WHERE chat_id=?", (chat_id,))
             db.execute("DELETE FROM chats WHERE chat_id=?", (chat_id,))
@@ -670,6 +685,32 @@ class DashboardLibrary:
                     "RUNNING",
                 ),
             )
+
+    def save_summary(self, record: dict[str, Any]) -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO summaries VALUES(?,?)", (record["session_id"], json.dumps(record))
+            )
+            db.execute(
+                "UPDATE runs SET status=?, updated_at=? WHERE session_id=?",
+                (record["status"], _now(), record["session_id"]),
+            )
+
+    def summary(self, session_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT payload FROM summaries WHERE session_id=?", (session_id,)
+            ).fetchone()
+        if row:
+            return dict(json.loads(row[0]))
+        run = self.run(session_id)
+        if run["status"] in {"PENDING", "RUNNING", "NOT_RUN"}:
+            return {
+                **run,
+                "status": "UNKNOWN_OUTCOME",
+                "diagnostics": ["No reconciled result. Do not replay."],
+            }
+        return None
 
     def update_run(self, session_id: str, status: str) -> None:
         with self._connect() as db:

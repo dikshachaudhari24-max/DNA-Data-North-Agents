@@ -9,10 +9,11 @@
   let requirementsFingerprint = "";
   let requirementsAttachmentId = "";
   let pollHandle = null;
+  let submitting = false;
   let elapsedHandle = null;
   let modalResolve = null;
   let modalHasInput = false;
-  const stageNames = ["Analyse", "Requirements", "Plan", "Validate", "Build", "Execute", "Report"];
+  const stageNames = ["Validate", "Execute", "Report"];
 
   async function request(path, method = "GET", body) {
     const headers = {};
@@ -71,7 +72,7 @@
     modalResolve = null;
   }
 
-  async function refreshLibrary(preferredProject) {
+  async function refreshLibrary(preferredProject, preferredChat) {
     state = await api("/api/library");
     if (!preferredProject) preferredProject = state.selected_project_id;
     selectedProject = projectById(preferredProject) || state.projects[0] || null;
@@ -83,6 +84,7 @@
     else if (!selectedChat || selectedChat.project_id !== selectedProject.project_id) {
       selectedChat = selectedProject.chats[0] || null;
     }
+    if (preferredChat) selectedChat = selectedProject?.chats.find(c => c.chat_id === preferredChat) || null;
     renderLibrary();
     renderReports();
     renderApplications();
@@ -90,10 +92,7 @@
     renderProjectHeader();
     updateChatControls();
     if (selectedChat) await selectChat(selectedChat.chat_id);
-    else clearConversation();
-    const lastRun = selectedProject?.runs?.at(-1);
-    if (lastRun) await selectRun(lastRun.session_id, { scroll: false });
-    else clearRun();
+    else { clearConversation(); clearRun(); updateChatControls(); }
   }
 
   function renderLibrary() {
@@ -126,6 +125,16 @@
   function renderProjectHeader() {
     $("#selected-project-label").textContent = selectedProject?.display_name || "No project selected";
     $("#chat-project-label").textContent = selectedProject?.display_name || "Select a Qt project";
+    const caps = selectedProject?.compatibility;
+    $("#capabilities").textContent = selectedProject ? [
+      selectedProject.source_path,
+      [caps?.classification, caps?.build_systems?.join(", "), "Qt " + (caps?.qt_version || "unspecified")].filter(Boolean).join(" / "),
+      `Forms ${caps?.forms ?? "?"} | static connections ${caps?.connections ?? "?"} | resource hints ${caps?.resources ?? "?"} | dependencies ${caps?.dependencies ?? "?"}`,
+      caps?.controls?.join(", "),
+      caps?.resources || caps?.dependencies ? "BLOCKED - external prerequisites need verification. " + (caps.resource_hints || []).join(", ") : "",
+ ...(caps?.limitations || []),
+      "Start the interactive application yourself. Enter its PID from Task Manager. Use exact AutomationIds in the CSV."
+    ].filter(Boolean).join("\n") : "";
     $("#rename-project").disabled = !selectedProject;
     $("#remove-project").disabled = !selectedProject;
     $("#new-chat").disabled = !selectedProject;
@@ -143,12 +152,11 @@
       const last = project.runs.at(-1);
       const counts = last?.counts;
       const summary = counts ? `Latest ${last.status}: ${counts.passed} passed · ${counts.failed} failed · ${counts.blocked} blocked · ${counts.unresolved} unresolved` : "No reconciled run counts";
-      card.innerHTML = `<div class="application-card-main"><b>${esc(project.display_name)}</b><span>${esc(project.source_path)}</span><span>${project.runs.length} saved runs · ${project.chats.length} chats</span><span>${esc(summary)}</span></div><span class="compatibility ${project.compatibility?.supported ? "ok" : ""}">${compatibility}</span><button class="quiet-button" data-open-project="${esc(project.project_id)}">Open</button><button class="quiet-button" data-clear-logs="${esc(project.project_id)}">Clear logs</button><button class="quiet-button danger-text" data-remove-project="${esc(project.project_id)}">Remove</button>`;
+      card.innerHTML = `<div class="application-card-main"><b>${esc(project.display_name)}</b><span>${esc(project.source_path)}</span><span>${project.runs.length} saved runs · ${project.chats.length} chats</span><span>${esc(summary)}</span></div><span class="compatibility ${project.compatibility?.supported ? "ok" : ""}">${compatibility}</span><button class="quiet-button" data-open-project="${esc(project.project_id)}">Open</button><button class="quiet-button danger-text" data-remove-project="${esc(project.project_id)}">Remove</button>`;
       root.append(card);
     }
     root.querySelectorAll("[data-open-project]").forEach((button) => button.addEventListener("click", () => selectProject(button.dataset.openProject)));
     root.querySelectorAll("[data-remove-project]").forEach((button) => button.addEventListener("click", () => removeProject(button.dataset.removeProject)));
-    root.querySelectorAll("[data-clear-logs]").forEach((button) => button.addEventListener("click", () => clearLogs(button.dataset.clearLogs)));
   }
 
   function renderChatHistory() {
@@ -172,7 +180,7 @@
       card.innerHTML = `<div class="history-card-main"><b>Legacy runs without a conversation</b><span>Imported old run history may not have a chat association.</span><div class="run-history-list">${detachedRuns.map((run) => { const c = run.counts; const summary = c ? `${c.passed} pass · ${c.failed} fail · ${c.blocked} blocked · ${c.unresolved} unresolved` : "Counts unavailable"; return `<div class="run-history-row"><span>${esc(shortDate(run.created_at))}</span><span>${esc(run.prompt)}<br>${esc(summary)}</span><span>${esc(run.status)}</span></div>`; }).join("")}</div></div>`;
       root.append(card);
     }
-    root.querySelectorAll("[data-open-chat]").forEach((button) => button.addEventListener("click", () => { showView("overview"); selectChat(button.dataset.openChat); }));
+    root.querySelectorAll("[data-open-chat]").forEach((button) => button.addEventListener("click", () => { showView("chat"); selectChat(button.dataset.openChat); }));
     root.querySelectorAll("[data-rename-chat]").forEach((button) => button.addEventListener("click", () => renameChat(button.dataset.renameChat)));
     root.querySelectorAll("[data-delete-chat]").forEach((button) => button.addEventListener("click", () => deleteChat(button.dataset.deleteChat)));
   }
@@ -190,13 +198,13 @@
     root.querySelectorAll("[data-delete-report]").forEach((button) => button.addEventListener("click", () => deleteReport(button.dataset.deleteReport)));
     const feature = $("#report-feature-actions");
     feature.replaceChildren();
-    const latest = selectedProject && state.reports.filter((report) => report.project_id === selectedProject.project_id).at(-1);
+    const latest = selectedProject && state.reports.filter((report) => report.chat_id === selectedChat?.chat_id && report.session_id === selectedRun).at(-1);
     if (latest) {
       feature.innerHTML = `<div class="report-actions"><a class="button-primary" href="/api/reports/${esc(latest.report_id)}/pdf" download>↓ PDF</a><button class="quiet-button" data-show-reports="1">All reports</button></div>`;
       feature.querySelector("[data-show-reports]").addEventListener("click", () => showView("reports"));
       $("#report-feature-label").textContent = `Retained report for ${latest.session_id}`;
     } else {
-      $("#report-feature-label").textContent = "Completed PDF reports are retained separately from chats.";
+      $("#report-feature-label").textContent = "No saved report for this run.";
     }
   }
 
@@ -208,12 +216,16 @@
     selectedRun = null;
     renderLibrary(); renderProjectHeader(); renderReports(); renderApplications(); renderChatHistory();
     if (selectedChat) await selectChat(selectedChat.chat_id);
-    else clearConversation();
-    if (selectedProject.runs.length) await selectRun(selectedProject.runs.at(-1).session_id, { scroll: false });
-    else clearRun();
+    else { clearConversation(); clearRun(); updateChatControls(); }
+    showView("chat");
   }
 
   async function selectChat(chatId, { reload = true } = {}) {
+    clearInterval(pollHandle); pollHandle = null;
+    $("#prompt").value = "";
+    $("#trust-application").checked = false;
+    $("#process-id").value = "";
+    $("#keep-csv").checked = false;
     let chatRuns = [];
     if (reload) {
       const value = await api(`/api/chats/${chatId}`);
@@ -221,6 +233,7 @@
       chatRuns = value.runs || [];
     } else selectedChat = selectedProject?.chats.find((item) => item.chat_id === chatId) || selectedChat;
     if (!selectedChat) return;
+    updateChatControls();
     $("#chat-title").textContent = selectedChat.title;
     $("#chat-project-label").textContent = selectedProject?.display_name || "Project unavailable";
     renderLibrary();
@@ -255,6 +268,8 @@
     const latestCsv = (selectedChat.attachments || []).filter((item) => item.kind === "requirements_csv").at(-1);
     if (latestCsv) setAttachment(latestCsv.stored_path, latestCsv.attachment_id, "");
     else setAttachment("");
+    if (chatRuns.length) await selectRun(chatRuns.at(-1).session_id);
+    else clearRun();
   }
 
   function renderChatRun(run) {
@@ -268,10 +283,19 @@
     time.textContent = shortDate(run.created_at);
     heading.append(title, time);
     card.append(heading);
-    const latestEvent = [...(run.events || [])].reverse().find((item) => item.status === "started");
+    const latestEvent = run.status === "RUNNING" && (run.events || []).at(-1);
     const progress = document.createElement("p");
     progress.textContent = latestEvent ? `In progress · ${latestEvent.stage}` : run.prompt || "Saved run";
     card.append(progress);
+    const integrity = run.integrity || {};
+    const details = document.createElement("p");
+    details.textContent = [
+      ...(run.diagnostics || []),
+      run.elapsed_seconds != null ? run.elapsed_seconds + "s" : "",
+      integrity.source_before ? (integrity.source_before === integrity.source_after ? "Source unchanged" : "Source check failed") : "",
+      integrity.oracle_before ? (integrity.oracle_before === integrity.oracle_after ? "CSV unchanged" : "CSV check failed") : "",
+    ].filter(Boolean).join(" | ");
+    if (details.textContent) card.append(details);
     const rows = run.requirement_results || [];
     if (rows.length) {
       const outcomes = document.createElement("div");
@@ -279,6 +303,7 @@
       for (const row of rows) {
         const line = document.createElement("div");
         line.textContent = `${row.requirement_id || "Requirement"} · ${row.status || "UNRESOLVED"} · expected ${display(row.expected)} · observed ${display(row.actual ?? row.actual_observations)}`;
+        line.textContent += [row.evidence_reference, ...(row.diagnostics || [])].filter(Boolean).map(value => " | " + value).join("");
         outcomes.append(line);
       }
       card.append(outcomes);
@@ -295,7 +320,7 @@
   }
 
   function updateChatControls() {
-    const enabled = Boolean(selectedProject && selectedProject.compatibility?.supported);
+    const enabled = Boolean(selectedProject?.compatibility?.supported && selectedChat);
     $("#prompt").disabled = !enabled;
     $("#attach-requirements").disabled = !enabled;
     $("#oracle-confirm").disabled = !enabled;
@@ -304,7 +329,7 @@
   }
 
   function updateSendButton() {
-    const canRun = selectedProject?.compatibility?.supported && selectedChat && requirementsFile && $("#prompt").value.trim() && $("#oracle-confirm").checked && $("#trust-application").checked && !pollHandle;
+    const canRun = !submitting && selectedProject?.compatibility?.supported && selectedChat && requirementsFile && requirementsFingerprint && $("#process-id").valueAsNumber > 0 && $("#process-id").validity.valid && $("#prompt").value.trim() && $("#oracle-confirm").checked && $("#trust-application").checked && !pollHandle;
     $("#send-run").disabled = !canRun;
   }
 
@@ -328,17 +353,26 @@
   }
 
   async function attachRequirements() {
-    if (!selectedProject) return;
+    if (!selectedProject || !selectedChat) return;
+    const owner = selectedChat.chat_id;
+    const retain = $("#keep-csv").checked;
     const result = await api("/api/pick", "POST", { kind: "requirements" });
     if (!result.path) return;
     const preview = await api("/api/requirements/preview", "POST", { path: result.path });
     const approved = await reviewRequirements(preview, result.path);
-    if (!approved) return;
+    if (!approved || owner !== selectedChat?.chat_id) return;
+    if (!retain) {
+      setAttachment(result.path, "", preview.fingerprint);
+      $("#oracle-confirm").checked = true;
+      updateSendButton();
+      return;
+    }
     const saved = await api(`/api/chats/${selectedChat.chat_id}/attachments`, "POST", {
       path: result.path,
       fingerprint: preview.fingerprint,
     });
-    await selectChat(selectedChat.chat_id);
+    if (owner !== selectedChat?.chat_id) return;
+    await selectChat(owner);
     setAttachment(saved.stored_path, saved.attachment.attachment_id, saved.fingerprint);
     $("#oracle-confirm").checked = true;
     updateSendButton();
@@ -346,8 +380,10 @@
 
   async function reviewCurrentAttachment() {
     if (!requirementsFile) return;
-    const preview = await api("/api/requirements/preview", "POST", { path: requirementsFile });
-    if (await reviewRequirements(preview, requirementsFile)) {
+    const owner = selectedChat?.chat_id;
+    const current = requirementsFile;
+    const preview = await api("/api/requirements/preview", "POST", { path: current });
+    if (await reviewRequirements(preview, current) && owner === selectedChat?.chat_id && current === requirementsFile) {
       requirementsFingerprint = preview.fingerprint;
       $("#oracle-confirm").checked = true;
       updateSendButton();
@@ -357,7 +393,7 @@
   async function reviewRequirements(preview, path) {
     const rows = preview.requirements.map((item) => {
       const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value !== undefined);
-      return `${item.requirement_id} [${item.status}]\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Action: ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
     const issueText = preview.diagnostics.length ? `\nCSV diagnostics: ${preview.diagnostics.join("; ")}` : "";
@@ -385,7 +421,7 @@
     try {
       const result = await api("/api/connect", "POST", { application: picked.path });
       await refreshLibrary(result.project?.project_id);
-      showView("overview");
+      showView("chat");
       if (!result.connected) showChatError((result.limitations || []).join("; ") || "This project is outside the supported DNA adapter limits.");
     } catch (error) {
       if (error.data?.project) await refreshLibrary(error.data.project.project_id);
@@ -422,7 +458,7 @@
   async function removeProject(projectId) {
     const project = projectById(projectId);
     if (!project) return;
-    const ok = await confirmDialog("Remove project?", `${project.display_name} will leave the active project list. Its retained PDFs will remain. Disposable run logs remain until you clear them explicitly.`);
+    const ok = await confirmDialog("Remove project?", `${project.display_name} will leave the active project list. Its retained PDFs will remain.`);
     if (!ok) return;
     await api(`/api/projects/${projectId}`, "DELETE", { confirm: true });
     selectedProject = null; selectedChat = null; selectedRun = null;
@@ -439,16 +475,6 @@
     await refreshLibrary(selectedProject.project_id);
   }
 
-  async function clearLogs(projectId) {
-    const project = projectById(projectId);
-    if (!project) return;
-    const ok = await confirmDialog("Delete disposable run logs?", `Remove ${project.runs.length} run journal(s) and generated workspace logs for ${project.display_name}? Retained PDFs will stay available.`);
-    if (!ok) return;
-    await api(`/api/projects/${projectId}/logs/delete`, "POST", { confirm: true });
-    await refreshLibrary(projectId);
-    clearRun();
-  }
-
   async function deleteReport(reportId) {
     const report = state.reports.find((item) => item.report_id === reportId);
     if (!report) return;
@@ -460,7 +486,10 @@
 
   async function startRun() {
     showChatError("");
-    if (!selectedProject || !selectedChat || !requirementsFile) return;
+    if (submitting || $("#send-run").disabled || !selectedProject || !selectedChat || !requirementsFile) return;
+    submitting = true;
+    updateSendButton();
+    const runChat = selectedChat.chat_id;
     const prompt = $("#prompt").value.trim();
     try {
       const started = await api("/api/runs", "POST", {
@@ -469,10 +498,13 @@
         prompt,
         trusted_application: $("#trust-application").checked,
         requirements_fingerprint: requirementsFingerprint,
-        attachment_id: requirementsAttachmentId,
+        attachment_id: requirementsAttachmentId || null,
+        process_id: $("#process-id").valueAsNumber,
+        oracle_confirmed: $("#oracle-confirm").checked,
         project_id: selectedProject.project_id,
         chat_id: selectedChat.chat_id,
       });
+      if (runChat !== selectedChat?.chat_id) return;
       $("#prompt").value = "";
       $("#oracle-confirm").checked = false;
       $("#trust-application").checked = false;
@@ -481,7 +513,13 @@
       $("#system-state").textContent = "RUNNING";
       await refreshLibrary(selectedProject.project_id);
       await selectRun(started.session_id, { scroll: true });
-    } catch (error) { showChatError(error.message); }
+    } catch (error) {
+      $("#trust-application").checked = false;
+      showChatError(error.status ? error.message : "Outcome unknown. Check history before taking further action.");
+    } finally {
+      submitting = false;
+      updateSendButton();
+    }
   }
 
   async function selectRun(sessionId, { scroll = false } = {}) {
@@ -489,11 +527,13 @@
     selectedRun = sessionId;
     clearInterval(pollHandle); pollHandle = null;
     const status = await api(`/api/runs/${sessionId}`);
+    if (selectedRun !== sessionId) return;
     await renderRun(status);
     if (["RUNNING", "PENDING", "NOT_RUN"].includes(status.status)) {
       pollHandle = setInterval(async () => {
         try {
           const next = await api(`/api/runs/${sessionId}`);
+          if (selectedRun !== sessionId) return;
           await renderRun(next);
           if (!["RUNNING", "PENDING", "NOT_RUN"].includes(next.status)) {
             clearInterval(pollHandle); pollHandle = null;
@@ -504,11 +544,14 @@
         } catch (error) { showChatError(error.message); }
       }, 900);
     }
-    if (scroll) $("#logs").scrollIntoView({ behavior: "smooth", block: "start" });
+    updateSendButton();
+    if (scroll) $("#conversation").scrollTop = $("#conversation").scrollHeight;
   }
 
   async function renderRun(status) {
-    if (status.session_id && selectedRun && status.session_id !== selectedRun) return;
+    if (status.session_id !== selectedRun) return;
+    const running = $("#conversation .chat-run-card.running:last-child p");
+    if (running && status.events?.length) running.textContent = status.events.at(-1).message;
     const results = status.requirement_results || status.functional_report?.requirement_results || [];
     const accounting = status.roadmap?.requirement_accounting || {};
     const counts = { PASS: 0, FAIL: 0, BLOCKED: 0, UNRESOLVED: 0 };
@@ -582,8 +625,7 @@
       const verdict = String(row.status || "UNRESOLVED").toUpperCase();
       const item = document.createElement("div");
       item.className = "requirement-row";
-      const refs = row.evidence_reference || [];
-      const evidence = refs.map((_, index) => `<a class="evidence-link" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(selectedRun)}/evidence-${index}">Open XML evidence</a>`).join(" ") || "Not available";
+      const evidence = esc(row.evidence_reference || "Unavailable");
       item.innerHTML = `<div class="req-name">${esc(row.requirement_id || "Requirement")}</div><div class="req-values"><div><b>Expected</b> ${esc(display(row.expected))}</div><div><b>Observed</b> ${esc(display(row.actual_observations || row.actual))}</div><div><b>Evidence</b> ${evidence}</div>${(row.diagnostics || []).map((note) => `<div><b>Diagnostic</b> ${esc(note)}</div>`).join("")}</div><div class="verdict ${verdict.toLowerCase()}">${esc(verdict)}</div>`;
       root.append(item);
     }
@@ -607,15 +649,15 @@
   }
 
   function renderPipeline(events) {
-    const stages = new Set((events || []).map((event) => String(event.stage || "").toLowerCase()));
-    const lastStage = Array.from(stages).at(-1);
+    const stages = new Set((events || []).filter(event => event.status === "completed").map((event) => String(event.stage || "").toLowerCase()));
+    const lastStage = events?.at(-1)?.status === "started" ? events.at(-1).stage.toLowerCase() : null;
     const contents = stageNames.map((name) => {
       const key = name.toLowerCase();
       const present = Array.from(stages).some((stage) => stage.includes(key.slice(0, 4)));
       const cls = present ? "done" : (lastStage && lastStage.includes(key.slice(0, 4)) ? "active" : "");
       return `${name !== stageNames[0] ? '<span class="pipeline-arrow">›</span>' : ""}<span class="pipeline-stage ${cls}"><i>${present ? "✓" : "·"}</i>${name}</span>`;
     }).join("");
-    const html = stages.size ? contents : '<span class="empty-note">Pipeline stages will appear from backend run events.</span>';
+    const html = stages.size || lastStage ? contents : '<span class="empty-note">Pipeline stages will appear from backend run events.</span>';
     $("#pipeline-stages").innerHTML = html;
     $("#pipeline-stages-copy").innerHTML = html;
   }
@@ -639,6 +681,7 @@
     const titles = {
       checking: "Checking local Ollama…",
       setup_in_progress: "Local setup in progress",
+      inference_failed: "Local inference failed",
       unverified: "Local inference unverified",
       ollama_not_found: "Ollama executable unavailable",
       sdk_unavailable: "Ollama SDK unavailable",
@@ -660,7 +703,7 @@
     $("#install-ollama").classList.toggle("hidden", !["ollama_unavailable", "ollama_not_found"].includes(state) || !status.installer_available || setup === "setup_in_progress" || setup === "verifying");
     $("#manual-ollama").classList.toggle("hidden", !["ollama_unavailable", "ollama_not_found"].includes(state) || status.installer_available || setup === "setup_in_progress" || setup === "verifying");
     $("#download-qwen").classList.toggle("hidden", state !== "model_missing" || setup === "setup_in_progress" || setup === "verifying");
-    $("#verify-model").classList.toggle("hidden", state !== "unverified");
+    $("#verify-model").classList.toggle("hidden", !["unverified","inference_failed"].includes(state));
     $("#model-retry").disabled = setup === "setup_in_progress" || setup === "verifying";
   }
 
@@ -702,6 +745,7 @@
     $("#event-list").innerHTML = '<div class="empty-note">Real backend progress and diagnostics will appear here.</div>';
     $("#event-list-copy").innerHTML = '<div class="empty-note">No run selected.</div>';
     $("#unknown-warning").classList.add("hidden");
+    updateSendButton();
     renderPipeline([]); renderReportFeature();
   }
 
@@ -711,7 +755,12 @@
     return (...args) => Promise.resolve(action(...args)).catch((error) => showChatError(error.message));
   }
 
+  const chatPanel = $("#chat");
+  const overviewSlot = document.createComment("chat placement");
+  chatPanel.before(overviewSlot);
   async function showView(view) {
+    if (view === "chat") $("#view-chat").prepend(chatPanel);
+    if (view === "overview") overviewSlot.after(chatPanel);
     document.querySelectorAll(".page").forEach((page) => page.classList.add("hidden"));
     const target = $("#view-" + view);
     if (target) target.classList.remove("hidden");
@@ -736,6 +785,10 @@
     $("#send-run").addEventListener("click", safeAction(startRun));
     $("#prompt").addEventListener("input", updateSendButton);
     $("#oracle-confirm").addEventListener("change", updateSendButton);
+    $("#process-id").addEventListener("input", () => {
+      $("#trust-application").checked = false;
+      updateSendButton();
+    });
     $("#trust-application").addEventListener("change", updateSendButton);
     $("#prompt").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (!$("#send-run").disabled) startRun(); }
@@ -755,5 +808,7 @@
   }).catch(() => {});
   refreshModelStatus();
   setInterval(() => api("/api/model/status").then(renderModelStatus).catch(() => {}), 3000);
-  refreshLibrary().catch((error) => showChatError(error.message));
+  const context = new URLSearchParams(location.search);
+  refreshLibrary(context.get("project"), context.get("chat")).catch((error) => showChatError(error.message));
+  if (location.search) history.replaceState(null, "", "/#chat");
 })();

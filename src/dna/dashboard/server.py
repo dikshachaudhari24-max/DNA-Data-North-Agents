@@ -1,6 +1,5 @@
 """Loopback-only dashboard API that delegates runs to the testing service."""
 
-import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -17,6 +16,7 @@ import time
 import tkinter
 import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,7 +27,7 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError, field_validator
 
-from dna.analysis.models import RequestSecurity, RequirementScope, TestingRequest
+from dna.analysis.models import RequirementScope, TestingRequest
 from dna.core.config import Settings
 from dna.core.exceptions import PathValidationError
 from dna.dashboard.library import DashboardLibrary, dashboard_settings
@@ -35,6 +35,7 @@ from dna.llm.gateway import ModelGateway
 from dna.reporting.pdf_reporter import render_testing_report_pdf
 from dna.requirements.loader import load_requirements
 from dna.security.path_guard import ensure_within
+from dna.services import desktop
 from dna.services import testing as testing_service
 from dna.testing.models import StrictModel
 
@@ -47,11 +48,24 @@ _WINGET_INSTALL_TIMEOUT = 1800
 _MODEL_SIZE_ESTIMATES = {"qwen3.5:4b-q4_K_M": 3_300_000_000}
 
 
+def _check_project_root(project: Path, data: Path) -> None:
+    root = project.resolve(strict=True)
+    if data.is_relative_to(root) or root.is_relative_to(data):
+        raise ValueError("Projects and DNA storage must be separate")
+
+
+def _require_local(value: Path) -> None:
+    if str(value).startswith(("//", "\\\\")):
+        raise ValueError("Network and device paths are not supported")
+
+
 class DashboardRunRequest(StrictModel):
     application: Path
     requirements: Path
     prompt: str = Field(min_length=1, max_length=8000)
-    trusted_application: bool
+    process_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
+    oracle_confirmed: bool = Field(False, strict=True)
+    trusted_application: bool = Field(strict=True)
     requirements_fingerprint: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
     attachment_id: str | None = Field(default=None, min_length=32, max_length=32)
     project_id: str | None = Field(default=None, min_length=32, max_length=32)
@@ -60,6 +74,7 @@ class DashboardRunRequest(StrictModel):
     @field_validator("application", "requirements")
     @classmethod
     def require_absolute_path(cls, value: Path) -> Path:
+        _require_local(value)
         if not value.is_absolute():
             raise ValueError("Selected paths must be absolute")
         return value
@@ -75,6 +90,7 @@ class DashboardRequirementsPreviewRequest(StrictModel):
     @field_validator("path")
     @classmethod
     def require_local_csv(cls, value: Path) -> Path:
+        _require_local(value)
         if not value.is_absolute() or value.suffix.lower() != ".csv" or not value.is_file():
             raise ValueError("Requirements preview needs an existing local CSV file")
         return value
@@ -86,6 +102,7 @@ class DashboardProjectRequest(StrictModel):
     @field_validator("application")
     @classmethod
     def require_absolute_path(cls, value: Path) -> Path:
+        _require_local(value)
         if not value.is_absolute():
             raise ValueError("Selected application path must be absolute")
         return value
@@ -128,6 +145,7 @@ class DashboardAttachmentRequest(StrictModel):
     @field_validator("path")
     @classmethod
     def require_local_file(cls, value: Path) -> Path:
+        _require_local(value)
         if not value.is_absolute() or not value.is_file() or value.suffix.lower() != ".csv":
             raise ValueError("Only an existing local requirements CSV can be attached")
         return value
@@ -148,6 +166,7 @@ class CreatorHandoffRequest(StrictModel):
     @field_validator("application")
     @classmethod
     def require_absolute_path(cls, value: Path) -> Path:
+        _require_local(value)
         if not value.is_absolute():
             raise ValueError("Qt Creator project root must be an absolute path")
         if not value.is_dir():
@@ -163,15 +182,6 @@ def _loopback_host(host: str) -> bool:
         return host.lower() in _ALLOWED_HOSTS
 
 
-def _has_reportable_outcomes(record: dict[str, Any]) -> bool:
-    roadmap = record.get("roadmap") or {}
-    return bool(
-        record.get("functional_report")
-        or record.get("requirement_results")
-        or roadmap.get("requirement_accounting")
-    )
-
-
 class DashboardHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -182,20 +192,24 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.settings = dashboard_settings(settings)
         self.library = DashboardLibrary(self.settings)
         self.handoff_token_path = self.library.root / "creator_handoff.token"
+        if self.handoff_token_path.is_symlink():
+            raise ValueError("Unsafe handoff token file")
         if self.handoff_token_path.exists():
             self.handoff_token = self.handoff_token_path.read_text(encoding="ascii").strip()
             if len(self.handoff_token) != 64:
                 raise ValueError("Qt Creator handoff token file is invalid")
         else:
             self.handoff_token = secrets.token_hex(32)
-            self.handoff_token_path.write_text(self.handoff_token, encoding="ascii")
+            with self.handoff_token_path.open("x", encoding="ascii") as stream:
+                stream.write(self.handoff_token)
         self.run_executor = ThreadPoolExecutor(
             max_workers=settings.agent_max_gui_workers, thread_name_prefix="dna-dashboard-run"
         )
         self.model_setup_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="dna-dashboard-model"
         )
-        self._run_lock = threading.Lock()
+        self._live: dict[str, dict[str, Any]] = {}
+        self._run_lock = threading.RLock()
         self._report_lock = threading.Lock()
         self._model_lock = threading.RLock()
         self._active_run: Future[None] | None = None
@@ -252,6 +266,9 @@ class DashboardHTTPServer(ThreadingHTTPServer):
             elif not raw.get("model_available"):
                 state = "model_missing"
                 message = f"The configured local model is not installed: {self.settings.llm_model}."
+            elif self._model_status.get("state") == "inference_failed":
+                state = "inference_failed"
+                message = "Configured model failed structured inference. Retry verification."
             elif not self._model_status.get("inference_verified"):
                 state = "unverified"
                 message = "Model installed. Verify local inference to check readiness."
@@ -309,6 +326,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 {
                     "status": "ready",
                     "local_only": True,
+                    "api_version": 2,
+                    "proof": hmac.new(
+                        self.server.handoff_token.encode(),
+                        ("dna2:" + parsed.query).encode(),
+                        "sha256",
+                    ).hexdigest(),
                     "provider": self.server.settings.llm_provider,
                     "model": self.server.settings.llm_model,
                 },
@@ -370,8 +393,6 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._add_message(payload)
             elif self.path.startswith("/api/projects/") and self.path.endswith("/select"):
                 self._select_project(self.path)
-            elif self.path.startswith("/api/projects/") and self.path.endswith("/logs/delete"):
-                self._delete_project_logs(payload, self.path)
             elif self.path.startswith("/api/reports/") and self.path.endswith("/delete"):
                 self._delete_report(payload, self.path)
             else:
@@ -454,6 +475,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _connect(self, payload: dict[str, Any]) -> None:
         request_data = DashboardProjectRequest.model_validate(payload)
+        _check_project_root(request_data.application, self.server.library.data_root)
         request = TestingRequest(
             session_id=f"dashboard_{uuid4().hex}",
             application=request_data.application,
@@ -462,18 +484,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             mode="analysis",
         )
         analysis = testing_service.inspect_application(request, self.server.settings)
-        supported = bool(analysis.supported_adapters) and not analysis.unsupported_reasons
-        project = self.server.library.add_project(
-            analysis.root,
-            {
-                "supported": supported,
-                "classification": analysis.classification,
-                "build_systems": list(analysis.build_systems),
-                "adapters": list(analysis.supported_adapters),
-                "limitations": list(analysis.unsupported_reasons),
-            },
+        capability = desktop.capabilities(analysis)
+        supported = capability["supported"]
+        project = self.server.library.add_project(analysis.root, capability)
+        create = (
+            self.server.library.create_chat
+            if self.path == "/api/creator/handoff"
+            else self.server.library.ensure_default_chat
         )
-        project["default_chat"] = self.server.library.ensure_default_chat(project["project_id"])
+        project["default_chat"] = create(project["project_id"])
         self._json(
             HTTPStatus.OK if supported else HTTPStatus.UNPROCESSABLE_ENTITY,
             {
@@ -482,10 +501,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "application_id": analysis.application_id,
                 "classification": analysis.classification,
                 "build_systems": list(analysis.build_systems),
-                "adapters": list(analysis.supported_adapters),
+                "adapters": capability["adapters"],
                 "widgets": len(analysis.widgets),
                 "modules": [module.module_id for module in analysis.modules],
-                "limitations": list(analysis.unsupported_reasons),
+                "limitations": capability["limitations"],
                 "project": project,
             },
         )
@@ -621,6 +640,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             verification = AIRequirementPlanner(self.server.settings).test_inference()
             if (
                 verification.get("status") != "PASS"
+                or not all(
+                    verification.get(k) is True
+                    for k in ("schema_valid", "semantic_check", "inference_verified")
+                )
                 or verification.get("actual_model") != self.server.settings.llm_model
             ):
                 raise RuntimeError(
@@ -649,6 +672,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             with self.server._model_lock:
                 self.server._model_status["inference_verified"] = False
+                if self.server._model_setup.get("setup_state") == "verifying":
+                    self.server._model_status["state"] = "inference_failed"
             self._finish_model_setup(
                 "setup_failed",
                 f"Setup failed ({type(exc).__name__}): {exc}",
@@ -759,16 +784,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         )
 
     def _sync_run(self, session_id: str) -> dict[str, Any] | None:
-        try:
-            status = testing_service.get_run_status(self.server.settings, session_id)
-            state = str(status.get("status", "UNKNOWN_OUTCOME"))
-            self.server.library.update_run(session_id, state)
-            record = testing_service.get_report_data(self.server.settings, session_id)
-            if state not in {"RUNNING", "PENDING", "NOT_RUN"} and _has_reportable_outcomes(record):
-                self._retain_report(session_id, record)
-            return status
-        except (FileNotFoundError, ValueError, PathValidationError):
-            return None
+        with self.server._run_lock:
+            return self.server._live.get(session_id) or self.server.library.summary(session_id)
 
     def _retain_report(self, session_id: str, record: dict[str, Any]) -> dict[str, Any]:
         with self.server._report_lock:
@@ -783,13 +800,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             chat_id = str(run["chat_id"] or "")
             if not chat_id:
                 raise ValueError("Saved reports must belong to a retained conversation")
-            report_root = self.server.library.chat_root(chat_id) / "reports"
+            report_root = self.server.library.owned_dir(chat_id, "reports")
             report_root.mkdir(parents=True, exist_ok=True)
             target = ensure_within(report_root / f"{session_id}.pdf", report_root)
             body = render_testing_report_pdf(record)
-            temporary = target.with_suffix(".pdf.part")
-            temporary.write_bytes(body)
-            temporary.replace(target)
+            with target.open("xb") as stream:
+                stream.write(body)
             digest = hashlib.sha256(target.read_bytes()).hexdigest()
             report = self.server.library.add_report(
                 session_id=session_id, pdf_path=target, sha256=digest, chat_id=chat_id
@@ -831,6 +847,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "status": status.get("status", run["status"]),
                         "requirement_results": status.get("requirement_results", []),
                         "events": status.get("events", []),
+                        "diagnostics": status.get("diagnostics", []),
+                        "elapsed_seconds": status.get("elapsed_seconds"),
+                        "integrity": status.get("functional_report", {}),
                         "report_id": report_id,
                     }
                 )
@@ -876,25 +895,25 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "Requirements CSV changed after review; review it again before attaching"
             )
         attachment_id = uuid4().hex
-        attachment_root = self.server.library.chat_root(chat_id) / "attachments"
+        attachment_root = self.server.library.owned_dir(chat_id, "attachments")
         attachment_root.mkdir(parents=True, exist_ok=True)
         destination = (attachment_root / f"{attachment_id}.csv").resolve()
         if attachment_root.resolve() not in destination.parents:
             raise ValueError("Attachment target is outside the DNA chat store")
-        temporary = destination.with_suffix(".csv.part")
+        body = source.read_bytes()
+        if hashlib.sha256(body).hexdigest() != source_requirements.fingerprint:
+            raise ValueError("CSV changed during review")
+        with destination.open("xb") as stream:
+            stream.write(body)
         try:
-            shutil.copyfile(source, temporary)
-            copied = load_requirements(temporary)
-            if not hmac.compare_digest(copied.fingerprint, source_requirements.fingerprint):
-                raise ValueError("Copied requirements CSV did not match the reviewed oracle")
-            temporary.replace(destination)
+            copied = source_requirements
             attachment = self.server.library.add_attachment(
                 attachment_id=attachment_id,
                 chat_id=chat_id,
                 kind="requirements_csv",
                 original_name=source.name,
                 stored_path=destination,
-                source_path=source,
+                source_path=None,
             )
             self.server.library.add_message(
                 chat_id,
@@ -903,7 +922,6 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 attachment_id,
             )
         except Exception:
-            temporary.unlink(missing_ok=True)
             destination.unlink(missing_ok=True)
             raise
         self._json(
@@ -949,6 +967,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         chat = self.server.library.chat(chat_id)
         if request.attachment:
             attachment = Path(request.attachment)
+            _require_local(attachment)
             if (
                 not attachment.is_absolute()
                 or attachment.suffix.lower() != ".csv"
@@ -994,125 +1013,30 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown dashboard route"})
 
+    def _owned_file(self, attachment: dict[str, Any]) -> Path:
+        pdf = attachment["kind"] == "report_pdf"
+        directory = self.server.library.owned_dir(
+            attachment["chat_id"], "reports" if pdf else "attachments"
+        )
+        path = Path(attachment["stored_path"])
+        if (
+            path.parent != directory
+            or path.resolve(strict=True) != path
+            or path.suffix != (".pdf" if pdf else ".csv")
+            or hashlib.sha256(path.read_bytes()).hexdigest() != attachment["sha256"]
+        ):
+            raise ValueError("Refusing to delete an unverified file")
+        return path
+
     def _delete_chat_data(self, chat_id: str) -> None:
         with self.server._run_lock:
-            active = self.server._active_run
-            if active is not None and not active.done():
-                active_session = next(
-                    (
-                        run["session_id"]
-                        for run in self.server.library.chat_resources(chat_id)["runs"]
-                        if run["status"] in {"RUNNING", "PENDING"}
-                    ),
-                    None,
-                )
-                if active_session:
-                    raise ValueError("Cannot delete a chat while one of its runs is active")
             resources = self.server.library.chat_resources(chat_id)
-            for run in resources["runs"]:
-                status = self._sync_run(run["session_id"])
-                if status and status.get("status") in {"RUNNING", "PENDING", "NOT_RUN"}:
-                    raise ValueError("Cannot delete a chat while one of its runs is active")
-
-            workspace_root = self.server.settings.workspace_dir.resolve()
-            cleanup_files: list[Path] = []
-            cleanup_dirs: list[Path] = []
-            journal_root = (workspace_root / "agent_requests").resolve()
-            checkpoint_root = (workspace_root / "agent_checkpoints").resolve()
-            for run in resources["runs"]:
-                session_id = str(run["session_id"])
-                journal = journal_root / f"{session_id}.json"
-                if journal.exists():
-                    cleanup_files.append(ensure_within(journal.resolve(strict=True), journal_root))
-                try:
-                    record = testing_service.get_report_data(self.server.settings, session_id)
-                except (FileNotFoundError, PathValidationError, ValueError):
-                    continue
-                functional = record.get("functional_report") or {}
-                generated = (functional.get("artifacts") or {}).get("workspace")
-                if generated:
-                    workspace = ensure_within(
-                        Path(str(generated)).resolve(strict=True), workspace_root
-                    )
-                    if workspace != workspace_root:
-                        cleanup_dirs.append(workspace)
-                run_id = str(record.get("run_id") or "")
-                if re.fullmatch(r"agent_[0-9a-f]{32}", run_id):
-                    checkpoint = checkpoint_root / f"{run_id}.json"
-                    if checkpoint.exists():
-                        cleanup_files.append(
-                            ensure_within(checkpoint.resolve(strict=True), checkpoint_root)
-                        )
-
-            chat_root = self.server.library.chat_root(chat_id)
-            data_root = self.server.library.data_root.resolve(strict=True)
-            if chat_root.exists():
-                chat_root = ensure_within(chat_root.resolve(strict=True), data_root)
-                if chat_root.parent != (data_root / "chats").resolve(strict=True):
-                    raise ValueError("Chat data directory is outside DNA's conversation store")
-            for file_path in cleanup_files:
-                file_path.unlink(missing_ok=True)
-            for directory in dict.fromkeys(cleanup_dirs):
-                if directory.exists():
-                    shutil.rmtree(directory)
-            if chat_root.exists():
-                shutil.rmtree(chat_root)
+            if any(run["session_id"] in self.server._live for run in resources["runs"]):
+                raise ValueError("Cannot delete an active chat")
+            files = [self._owned_file(item) for item in resources["attachments"]]
             self.server.library.delete_chat(chat_id)
-
-    def _delete_project_logs(self, payload: dict[str, Any], path: str) -> None:
-        request = DashboardConfirmRequest.model_validate(payload)
-        if not request.confirm:
-            raise ValueError("Explicit log deletion confirmation is required")
-        project_id = path.strip("/").split("/")[2]
-        with self.server._run_lock:
-            active = self.server._active_run
-            if active is not None and not active.done():
-                raise ValueError("Cannot delete logs while a dashboard run is active")
-            self._delete_project_run_data(project_id)
-
-    def _delete_project_run_data(self, project_id: str) -> None:
-        project_runs = [
-            run
-            for project in self.server.library.projects()
-            if project["project_id"] == project_id
-            for run in project["runs"]
-        ]
-        for run in project_runs:
-            status = self._sync_run(run["session_id"])
-            if status and status.get("status") in {"RUNNING", "PENDING"}:
-                raise ValueError("Cannot delete logs while the project has an active run")
-        workspace_root = self.server.settings.workspace_dir.resolve(strict=True)
-        journal_path = workspace_root / "agent_requests"
-        journal_path.mkdir(parents=True, exist_ok=True)
-        journal_root = ensure_within(journal_path.resolve(strict=True), workspace_root)
-        workspaces: dict[str, Path] = {}
-        for run in project_runs:
-            try:
-                record = testing_service.get_report_data(self.server.settings, run["session_id"])
-                workspace = (
-                    record.get("functional_report", {}).get("artifacts", {}).get("workspace")
-                )
-                if workspace:
-                    candidate = ensure_within(
-                        Path(str(workspace)).resolve(strict=True), workspace_root
-                    )
-                    if candidate != workspace_root:
-                        workspaces[run["session_id"]] = candidate
-            except (FileNotFoundError, PathValidationError, ValueError):
-                continue
-        sessions = self.server.library.delete_project_runs(project_id)
-        for session_id in sessions:
-            try:
-                journal = ensure_within(
-                    (journal_root / f"{session_id}.json").resolve(strict=True), journal_root
-                )
-                journal.unlink()
-            except (FileNotFoundError, PathValidationError):
-                pass
-            candidate = workspaces.get(session_id)
-            if candidate and candidate.is_dir():
-                shutil.rmtree(candidate)
-        self._json(HTTPStatus.OK, {"deleted_runs": len(sessions), "reports_retained": True})
+            for path in files:
+                path.unlink()
 
     def _delete_report(self, payload: dict[str, Any], path: str) -> None:
         request = DashboardConfirmRequest.model_validate(payload)
@@ -1120,11 +1044,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("Explicit report deletion confirmation is required")
         report_id = path.strip("/").split("/")[2]
         report = self.server.library.report(report_id)
-        root = self.server.library.data_root.resolve(strict=True)
-        pdf_path = ensure_within(Path(report["pdf_path"]).resolve(strict=True), root)
-        report_root = self.server.library.chat_root(str(report["chat_id"])) / "reports"
-        if pdf_path.parent != report_root.resolve(strict=True) or pdf_path.suffix.lower() != ".pdf":
-            raise ValueError("Report path is outside the retained report store")
+        pdf_path = self._owned_file(self.server.library.attachment(report["attachment_id"]))
+        if pdf_path != Path(report["pdf_path"]):
+            raise ValueError("Report ownership mismatch")
         pdf_path.unlink()
         self.server.library.delete_report(report_id)
         self._json(HTTPStatus.OK, {"deleted": True})
@@ -1151,6 +1073,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def _preview_requirements(self, payload: dict[str, Any]) -> None:
         request = DashboardRequirementsPreviewRequest.model_validate(payload)
         requirements = load_requirements(request.path)
+        if requirements.diagnostics:
+            raise ValueError("Resolve conflicting CSV columns before approval")
         self._json(
             HTTPStatus.OK,
             {
@@ -1165,9 +1089,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "expected": item.expected_behavior,
                         "assertions": [dict(assertion) for assertion in item.assertions],
                         "status": item.status.value,
-                        "diagnostics": list(item.diagnostics),
+                        "diagnostics": [
+                            *item.diagnostics,
+                            *filter(None, [desktop.unsupported(item)]),
+                        ],
+                        "instructions": list(item.instructions),
+                        "adapter_status": "BLOCKED"
+                        if desktop.unsupported(item)
+                        else "Requires live UI",
                     }
-                    for item in requirements.requirements[:30]
+                    for item in requirements.requirements
                 ],
             },
         )
@@ -1183,186 +1114,175 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if data.requirements.suffix.lower() != ".csv":
             raise ValueError("Requirements input must be a CSV file")
         if data.requirements_fingerprint:
-            current = load_requirements(data.requirements).fingerprint
+            parsed = load_requirements(data.requirements)
+            if parsed.diagnostics or not parsed.requirements:
+                raise ValueError("Provide an unambiguous, nonempty requirements CSV")
+            current = parsed.fingerprint
             if not hmac.compare_digest(current, data.requirements_fingerprint.lower()):
                 raise ValueError(
                     "Requirements CSV changed after preview; review it again before running"
                 )
-        request = TestingRequest(
-            session_id=f"dashboard_{uuid4().hex}",
-            application=data.application,
-            requirements=data.requirements,
-            prompt=data.prompt,
-            scope=RequirementScope.REQUIREMENTS,
-            mode="requirements",
-            security=RequestSecurity(trusted_application=True),
+        if not (
+            data.process_id
+            and data.oracle_confirmed
+            and data.requirements_fingerprint
+            and data.chat_id
+            and data.project_id
+            and data.prompt.strip()
+        ):
+            raise ValueError("Select a chat and PID, review and confirm the independent CSV")
+        library = self.server.library
+        project = library.project(data.project_id)
+        root = data.application.resolve(strict=True)
+        _check_project_root(root, library.data_root)
+        if (
+            root != Path(project["source_path"])
+            or library.chat(data.chat_id)["project_id"] != data.project_id
+        ):
+            raise ValueError("Project and chat mismatch")
+        csv = data.requirements.resolve(strict=True)
+        if data.attachment_id:
+            attachment = library.attachment(data.attachment_id)
+            if (
+                attachment["chat_id"] != data.chat_id
+                or attachment["kind"] != "requirements_csv"
+                or csv != self._owned_file(attachment)
+            ):
+                raise ValueError("Attachment does not belong to this chat")
+        elif csv.is_relative_to(library.data_root):
+            raise ValueError("Saved attachments require the owning chat")
+        session = "dashboard_" + uuid4().hex
+        inspection = testing_service.inspect_application(
+            TestingRequest(
+                session_id=session,
+                application=root,
+                prompt="Inspect selected application",
+                scope=RequirementScope.ANALYSIS_ONLY,
+                mode="analysis",
+            ),
+            self.server.settings,
         )
+        capability = desktop.capabilities(inspection)
+        if not capability["supported"]:
+            raise ValueError(capability["limitations"][0])
+        now = datetime.now(UTC).isoformat()
+        record = {
+            "session_id": session,
+            "run_id": session,
+            "created_at": now,
+            "started_at": now,
+            "project_name": project["display_name"],
+            "status": "RUNNING",
+            "analysis": {"root": str(root), "classification": inspection.classification},
+            "events": [
+                {
+                    "stage": "Validate",
+                    "status": "started",
+                    "message": "Checking application and CSV",
+                }
+            ],
+        }
+        if inspection.resources or inspection.third_party_dependencies:
+            record["prerequisite"] = (
+                "Unverified external resource or library. No action dispatched."
+            )
         with self.server._run_lock:
-            if self.server._active_run is not None and not self.server._active_run.done():
-                self._json(HTTPStatus.CONFLICT, {"error": "A dashboard run is already active"})
+            if self.server._live:
+                self._json(HTTPStatus.CONFLICT, {"error": "A desktop operation is already active"})
                 return
-            project_id = data.project_id
-            if project_id:
-                project = self.server.library.project(project_id)
-                if Path(project["source_path"]).resolve() != data.application.resolve():
-                    raise ValueError(
-                        "Selected project does not match the inspected application root"
-                    )
-            else:
-                project = self.server.library.add_project(
-                    data.application, {"supported": True, "adapters": []}
-                )
-                project_id = project["project_id"]
-            chat_id = data.chat_id or self.server.library.ensure_default_chat(project_id)["chat_id"]
-            if self.server.library.chat(chat_id)["project_id"] != project_id:
-                raise ValueError("Selected chat does not belong to the selected project")
-            if data.attachment_id:
-                attachment = self.server.library.attachment(data.attachment_id)
-                stored = Path(attachment["stored_path"]).resolve(strict=True)
-                if (
-                    attachment["chat_id"] != chat_id
-                    or attachment["kind"] != "requirements_csv"
-                    or data.requirements.resolve(strict=True) != stored
-                ):
-                    raise ValueError(
-                        "Selected requirements attachment does not belong to this chat"
-                    )
-                if data.requirements_fingerprint:
-                    current = load_requirements(stored).fingerprint
-                    if not hmac.compare_digest(current, data.requirements_fingerprint.lower()):
-                        raise ValueError("Saved requirements attachment changed after review")
-            initial = testing_service.create_testing_run(request, self.server.settings)
-            self.server.library.record_run(
-                session_id=initial.session_id,
-                project_id=project_id,
-                chat_id=chat_id,
+            library.record_run(
+                session_id=session,
+                project_id=data.project_id,
+                chat_id=data.chat_id,
                 prompt=data.prompt,
-                requirements_path=data.requirements,
-                created_at=initial.created_at.isoformat(),
+                requirements_path=Path(csv.name),
+                created_at=now,
             )
-            self.server.library.add_message(chat_id, "user", data.prompt, data.attachment_id)
-            self.server.library.add_message(
-                chat_id, "assistant", f"Run {initial.session_id} started.", None
+            library.add_message(data.chat_id, "user", data.prompt, data.attachment_id)
+            self.server._live[session] = record
+            self.server._active_run = self.server.run_executor.submit(
+                self._execute_run,
+                record.copy(),
+                root,
+                csv,
+                data.requirements_fingerprint.lower(),
+                data.process_id,
             )
-            self.server._active_run = self.server.run_executor.submit(self._execute_run, request)
-        self._json(
-            HTTPStatus.ACCEPTED,
-            {
-                "session_id": initial.session_id,
-                "status": "RUNNING",
-                "created_at": initial.created_at.isoformat(),
-            },
-        )
+        self._json(HTTPStatus.ACCEPTED, record)
 
-    def _execute_run(self, request: TestingRequest) -> None:
+    def _execute_run(
+        self, record: dict[str, Any], root: Path, csv: Path, reviewed: str, pid: int
+    ) -> None:
+        session = record["session_id"]
+
+        def publish(update: dict[str, Any]) -> None:
+            with self.server._run_lock:
+                self.server._live[session] = update
+
         try:
-            asyncio.run(
-                testing_service.execute_testing_run(
-                    request,
-                    self.server.settings,
-                    progress_callback=lambda _event: None,
-                )
-            )
-        except Exception:
-            # The existing service persists terminal and unknown-outcome states.
-            return
-        try:
-            record = testing_service.get_report_data(self.server.settings, request.session_id)
-            current = str(record.get("status", "UNKNOWN_OUTCOME"))
-            self.server.library.update_run(request.session_id, current)
-            reportable = _has_reportable_outcomes(record)
-            if current not in {"RUNNING", "PENDING", "NOT_RUN"} and reportable:
-                report = self._retain_report(request.session_id, record)
-                chat_id = self.server.library.run(request.session_id)["chat_id"]
-                if chat_id:
-                    self.server.library.add_message(
-                        chat_id,
-                        "assistant",
-                        f"Run {current.lower()}. PDF report retained.",
-                        report["report_id"],
+            try:
+                result = desktop.execute(record, root, csv, reviewed, pid, publish)
+                result["events"] = [
+                    {"stage": "Validate", "status": "completed", "message": "Reviewed CSV loaded"},
+                    *result["events"],
+                ]
+                if result["status"] in {"PASS", "FAIL"} and not result.get("diagnostics"):
+                    result["events"].append(
+                        {
+                            "stage": "Execute",
+                            "status": "completed",
+                            "message": "Comparison finished",
+                        }
                     )
-        except (FileNotFoundError, PathValidationError, ValueError):
-            return
+            except Exception as exc:
+                result = {
+                    **record,
+                    "status": "UNKNOWN_OUTCOME",
+                    "events": [],
+                    "diagnostics": [f"Run interrupted ({type(exc).__name__}). Reconcile manually."],
+                }
+            self.server.library.save_summary(result)
+            try:
+                self._retain_report(session, result)
+            except Exception:
+                chat = self.server.library.run(session)["chat_id"]
+                self.server.library.add_message(
+                    chat, "assistant", "PDF unavailable. Review the saved summary.", None
+                )
+        finally:
+            with self.server._run_lock:
+                self.server._live.pop(session, None)
 
     def _get_run(self, path: str) -> None:
         parts = path.strip("/").split("/")
-        if len(parts) not in {3, 4}:
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown dashboard route"})
-            return
-        session_id = parts[2]
         try:
-            if len(parts) == 3:
-                self._sync_run(session_id)
-                status = testing_service.get_run_status(self.server.settings, session_id)
-                try:
-                    status["started_at"] = self.server.library.run(session_id)["created_at"]
-                except ValueError:
-                    pass
-                try:
-                    status["report_id"] = next(
-                        (
-                            item["report_id"]
-                            for item in self.server.library.reports()
-                            if item["session_id"] == session_id
-                        ),
-                        None,
-                    )
-                except Exception:
-                    status["report_id"] = None
-                self._json(HTTPStatus.OK, status)
-                return
-            if parts[3] == "events":
-                self._json(
-                    HTTPStatus.OK,
-                    {"events": testing_service.get_run_events(self.server.settings, session_id)},
-                )
-                return
-            if parts[3] == "report.pdf":
-                self._sync_run(session_id)
-                retained = self.server.library.report_for_run(session_id)
-                if retained is None:
+            if len(parts) in {3, 4}:
+                session = parts[2]
+                status = self._sync_run(session)
+                report = self.server.library.report_for_run(session)
+                if status and report and status.get("status") != "RUNNING":
+                    status = {
+                        **status,
+                        "events": [
+                            *status.get("events", []),
+                            {"stage": "Report", "status": "completed", "message": "PDF saved"},
+                        ],
+                    }
+                if len(parts) == 3 and status:
                     self._json(
-                        HTTPStatus.CONFLICT,
-                        {"error": "A retained report is not available for this run"},
+                        HTTPStatus.OK,
+                        {**status, "report_id": report["report_id"] if report else None},
                     )
                     return
-                self._get_report(f"/api/reports/{retained['report_id']}/pdf")
-                return
-            if len(parts) == 4 and parts[3].startswith("evidence-"):
-                self._get_evidence(session_id, parts[3])
-                return
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown dashboard route"})
-        except FileNotFoundError as exc:
-            self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)[:300]})
-        except (PathValidationError, ValueError, OSError) as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)[:300]})
-
-    def _get_evidence(self, session_id: str, token: str) -> None:
-        try:
-            index = int(token.removeprefix("evidence-"))
-        except ValueError:
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Evidence was not found"})
-            return
-        record = testing_service.get_report_data(self.server.settings, session_id)
-        report = record.get("functional_report") or {}
-        rows = report.get("requirement_results", [])
-        references = [
-            str(reference) for row in rows for reference in row.get("evidence_reference", [])
-        ]
-        if index < 0 or index >= len(references):
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Evidence was not found"})
-            return
-        workspace = Path(str(report.get("artifacts", {}).get("workspace", ""))).resolve(strict=True)
-        evidence = ensure_within(Path(references[index]).resolve(strict=True), workspace)
-        if evidence.suffix.lower() != ".xml" or not evidence.is_file():
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Evidence was not found"})
-            return
-        self._bytes(
-            HTTPStatus.OK,
-            evidence.read_bytes(),
-            "application/xml",
-            headers={"Content-Disposition": f'attachment; filename="{evidence.name}"'},
-        )
+                if parts[-1] == "events" and status:
+                    self._json(HTTPStatus.OK, {"events": status.get("events", [])})
+                    return
+                if parts[-1] == "report.pdf" and report:
+                    self._get_report(f"/api/reports/{report['report_id']}/pdf")
+                    return
+        except (ValueError, OSError):
+            pass
+        self._json(HTTPStatus.NOT_FOUND, {"error": "Saved run data unavailable"})
 
     def _static(self, name: str) -> None:
         target = (_STATIC_ROOT / name).resolve()
@@ -1411,11 +1331,13 @@ def serve_dashboard(
     project: Path | None = None,
 ) -> None:
     """Serve the dashboard on loopback until interrupted by the operator."""
+    settings = dashboard_settings(settings, production=True)
     server = DashboardHTTPServer((host, port), settings)
     address, actual_port = server.server_address[:2]
     url = f"http://{str(address)}:{actual_port}/"
     if project is not None:
         root = project.resolve(strict=True)
+        _check_project_root(root, server.library.data_root)
         request = TestingRequest(
             session_id=f"dashboard_{uuid4().hex}",
             application=root,
@@ -1424,15 +1346,7 @@ def serve_dashboard(
             mode="analysis",
         )
         analysis = testing_service.inspect_application(request, settings)
-        supported = bool(analysis.supported_adapters) and not analysis.unsupported_reasons
-        entry = server.library.add_project(
-            analysis.root,
-            {
-                "supported": supported,
-                "adapters": list(analysis.supported_adapters),
-                "limitations": list(analysis.unsupported_reasons),
-            },
-        )
+        entry = server.library.add_project(analysis.root, desktop.capabilities(analysis))
         server.library.ensure_default_chat(entry["project_id"])
     print(f"DNA dashboard available at {url}; press Ctrl+C to stop")
     if open_browser:

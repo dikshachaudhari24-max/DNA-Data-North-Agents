@@ -1,25 +1,37 @@
-local Action = require("action")
+local Action = require("Action")
+local TextEditor = require("TextEditor")
+local Gui = require("Gui")
 local Utils = require("Utils")
+local icon = Utils.FilePath.fromUserInput("@DNA_ICON@")
+local editors = {}
 
-local function extensionDirectory()
-    local source = debug.getinfo(1, "S").source:sub(2)
-    return Utils.FilePath.fromUserInput(source):parentDir()
+local function openDashboard()
+    Action.trigger("Tools.External.DNA.OpenDashboard")
+end
+
+local function attach(editor)
+    if not editor then return end
+    for _, existing in ipairs(editors) do
+        if existing == editor then return end
+    end
+    local button = Gui.ToolButton {
+        icon = icon,
+        toolTip = "DNA - Test active project",
+        onClicked = openDashboard,
+    }
+    editor:insertExtraToolBarWidget(TextEditor.Side.Right, button)
+    table.insert(editors, editor)
 end
 
 local function setup()
-    local icon = extensionDirectory():resolvePath("dna-logo.svg")
     Action.create("DNA.OpenDashboard", {
         text = "Open DNA Dashboard",
         icon = icon,
-        iconText = "DNA",
-        toolTip = "Open DNA for the current Qt Creator project",
-        commandDescription = "Open the local DNA dashboard with Qt Creator's active project selected.",
-        defaultKeySequence = "Ctrl+Alt+D",
+        defaultKeySequences = { "Ctrl+Alt+D" },
         containers = { "QtCreator.Menu.Tools" },
-        onTrigger = function()
-            Action.trigger("Tools.External.DNA.OpenDashboard")
-        end,
+        onTrigger = openDashboard,
     })
+    attach(TextEditor.currentEditor())
 end
 
-return { setup = setup }
+return { setup = setup, attach = attach }

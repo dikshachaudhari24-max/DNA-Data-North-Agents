@@ -46,6 +46,16 @@ def _report_lines(record: dict[str, Any]) -> list[str]:
         *_wrap("Session", record.get("session_id")),
         *_wrap("Run", record.get("run_id")),
         *_wrap("Status", record.get("status")),
+        *_wrap("Project", record.get("project_name")),
+        *_wrap("Started UTC", record.get("started_at")),
+        *_wrap("Elapsed seconds", record.get("elapsed_seconds")),
+        *_wrap("Runtime Qt", record.get("analysis", {}).get("qt_runtime")),
+        *[
+            line
+            for key in ("source_before", "source_after", "oracle_before", "oracle_after")
+            if key in report
+            for line in _wrap(key, report[key])
+        ],
         *_wrap("Application", record.get("analysis", {}).get("root")),
         *_wrap("Classification", record.get("analysis", {}).get("classification")),
         *_wrap("Requirement source", report.get("requirement_source")),

@@ -1,93 +1,43 @@
-# Qt Creator connection
+# Qt Creator connection for DNA 0.2.0
 
-DNA currently integrates with **Qt Creator 21.0.0** through a Qt Creator Lua
-extension and an External Tool entry. The extension adds a DNA-marked action to
-the Tools menu and uses the supplied infinity-arrow SVG. The action invokes
-Qt Creator's `CurrentProject:Path` variable, so the action follows whichever
-project is active when clicked. It does not add DNA files or plugins to the Qt
-application being tested.
+The integration targets the Windows Qt Creator **21.0.0** Lua runtime. The installed developer reference documents `editors.text.currentChanged`, `TextEditor.currentEditor()`, `Gui.ToolButton` and `insertExtraToolBarWidget(TextEditor.Side.Right, ...)`. The logo belongs to a **text editor toolbar**. Open a source file in Edit mode. Designer and empty workspaces have no such toolbar. No C++ plugin SDK was found locally. Other versions and platforms remain unverified.
 
-This environment's Qt Creator installation contains the Lua extension runtime
-but does not contain the C++ Plugin Development SDK. The integration is
-therefore a Qt Creator 21 Lua extension, not a compiled C++ plugin. Compatibility
-with other Qt Creator releases is unverified.
+## Install or update
 
-## Install
-
-Install DNA in the Python 3.12 environment that Qt Creator can access. From the
-DNA repository:
+Use a local Python 3.12 environment with the dependencies in `pyproject.toml`. For an offline machine transfer the DNA wheel and a wheelhouse containing those dependencies. The DNA wheel alone does not include third-party packages. From the directory containing the wheel, run the following in PowerShell.
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e .
-python -m dna doctor
+py -3.12 -m venv .venv
+$envRoot = (Resolve-Path .\.venv).Path
+& "$envRoot\Scripts\python.exe" -m pip install --no-index --find-links .\wheelhouse --upgrade .\dna_data_north_agents-0.2.0-py3-none-any.whl
+$installer = "$envRoot\share\dna\scripts\install_qtcreator_plugin.ps1"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $installer -DnaExecutable "$envRoot\Scripts\dna.exe"
 ```
 
-For an environment that does not use the repository virtual environment, install
-DNA into a dedicated Python environment and place its `dna` command on the
-`PATH` inherited by Qt Creator. Then install the extension and tool definition:
+For an existing editable checkout with dependencies installed, use `.\scripts\install_qtcreator_plugin.ps1` as the installer. The installer records the full CLI path in the external tool and the installed SVG path in the Lua module. Re-run the installer after upgrading DNA or moving its environment. A manifest protects changed files on subsequent updates. Never install inside a Qt project.
+
+1. Finish your edits and restart Qt Creator. Enable Lua and DNA under **Help > About Plugins** if disabled. Restart after changing plugin settings.
+2. Select the intended active project. Open a text source file and look on the right of its editor toolbar for the DNA logo. The additional shortcut is `Ctrl+Alt+D`.
+3. Click the logo. Verify a fresh chat opens with the correct name and full path. Review the [desktop workflow](dashboard.md) before authorizing a run.
+
+For removal, close Qt Creator, run the following from the same environment, then restart the IDE.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_qtcreator_plugin.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $installer -Uninstall
 ```
 
-If the `dna` executable is not on `PATH`, provide its full path:
+Removal checks the recorded hashes and removes only the four installed DNA files and their manifest. Chats and PDFs stay in local application data.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_qtcreator_plugin.ps1 `
-  -DnaExecutable 'D:\DNA\.venv\Scripts\dna.exe'
-```
+## Handoff and troubleshooting
 
-Restart Qt Creator. Use **Tools > DNA > Open DNA Dashboard**, or press
-**Ctrl+Alt+D**. The handoff opens or focuses the local dashboard and selects the
-currently open project automatically. The command's working directory is the
-user's local application-data directory, keeping the target app's `.env` and
-source tree out of DNA's configuration and workspaces.
+The external tool expands `%{CurrentProject:Path}` and runs `dashboard-open --project` with the project root. The launcher probes API version 2 and a fresh signed challenge over IPv4 loopback, with proxies and redirects disabled. It skips occupied incompatible ports in the range 8765 through 8774. A compatible server receives the path via an authenticated POST. Only local identifiers appear in the browser URL. The launcher asks the default browser to open the chat. Browser tab reuse depends on browser policy.
 
-The installer writes the Lua extension under
-`%APPDATA%\QtProject\qtcreator\lua-plugins\dna` and the External Tool under
-`%APPDATA%\QtProject\qtcreator\externaltools`. `-QtCreatorConfigRoot` can point
-to a separate Qt Creator configuration directory for isolated testing.
+The installed IDE's `qtc.extensionsystem*=true` diagnostic identified these paths.
 
-## Handoff and security
+- `%APPDATA%\QtProject\qtcreator\lua-plugins` for per-user scripts
+- `%LOCALAPPDATA%\QtProject\qtcreator\x86_64\plugins\21.0.0` for version-specific plugins
+- `lib\qtcreator\plugins` and `share\qtcreator\lua-plugins` under the IDE installation
 
-The plugin passes the active project path as a process argument to
-`dna dashboard-open`. The launcher validates that it is an existing directory.
-When a dashboard is already running, it posts the path to a loopback-only
-endpoint protected by a random 256-bit bearer token stored in DNA's local
-dashboard data directory. The dashboard checks the project with its existing
-read-only inspector and records the selected project. The handoff does not
-accept shell commands or start target-app code. Native execution still requires
-the dashboard's separate trust confirmation.
+Check `%APPDATA%\QtProject\qtcreator\externaltools\dna_dashboard.xml` and the plugin status if the action is missing. Avoid restarting an IDE that has unsaved edits.
 
-The launcher checks for the project-library API before handing off to an
-already-running dashboard. If an older dashboard process occupies the port,
-close it and run the Qt Creator action again so the current version can start.
-
-The dashboard and its API bind only to `127.0.0.1`. Qt Creator uses MCP only
-inside DNA's existing LangGraph testing workflow; the plugin handoff itself is
-not an MCP call. Inference remains on the configured local Ollama endpoint.
-
-## Prerequisites and limits
-
-For AI-assisted planning, install and start Ollama locally, install the exact
-model configured in `dna model status`, then verify it with:
-
-```powershell
-python -m dna model status
-python -m dna model test
-```
-
-Fully structured requirements are handled by deterministic planning where the
-existing planner supports them. The dashboard accepts a project-specific CSV;
-before execution it displays the parsed expected values and requires the user
-to confirm that the CSV is the independent oracle. DNA checks that the file
-fingerprint has not changed since that review. Other attachment types and
-chat-generated expected values are not treated as authoritative inputs.
-
-The Qt testing adapter remains limited to the documented Windows Qt 5 Widgets,
-qmake, MinGW, and Qt Test subset. Qt Quick/QML, Qt 6, CMake, MSVC, imported
-qmake `.pri` projects, external SDK/library linkage, arbitrary qmake logic,
-runtime-only widget discovery, and multi-module execution in one request are
-not verified. See [the main dashboard guide](dashboard.md) and
-[supported project limits](../README.md#supported-projects).
+An isolated profile passed installation, update and uninstall. A loopback test checked fresh chats for successive handoffs with browser opening intercepted. The user extension was updated. The live toolbar, Qt Creator macro expansion, click, browser display and restart still require visual acceptance.

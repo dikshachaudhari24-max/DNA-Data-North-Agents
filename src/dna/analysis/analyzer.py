@@ -29,7 +29,7 @@ from dna.requirements.loader import RequirementSet
 _RESOURCE_PATTERNS: dict[ResourceKind, tuple[re.Pattern[str], ...]] = {
     ResourceKind.SERIAL: (re.compile(r"QSerialPort|serial\s*port|/dev/tty|COM\d+", re.I),),
     ResourceKind.USB: (re.compile(r"libusb|QUsb|USB\s*(device|board)", re.I),),
-    ResourceKind.BLUETOOTH: (re.compile(r"QBluetooth|Bluetooth|BLE\b", re.I),),
+    ResourceKind.BLUETOOTH: (re.compile(r"QBluetooth|Bluetooth|\bBLE\b", re.I),),
     ResourceKind.CAMERA: (re.compile(r"QCamera|QtMultimedia|camera", re.I),),
     ResourceKind.SENSOR: (re.compile(r"sensor|QSensor", re.I),),
     ResourceKind.ACTUATOR: (re.compile(r"actuator|motor\s*controller", re.I),),
@@ -335,6 +335,15 @@ def _third_party_dependencies(root: Path, files: dict[str, list[str]]) -> list[s
             for match in pattern.findall(text):
                 found.update(token for token in re.findall(r"[A-Za-z0-9_+.-]+", match) if token)
     return sorted(name for name in found if name.lower() not in {"qt", "widgets", "network"})
+
+
+def resource_hints(text: str) -> tuple[str, ...]:
+    """Identify requirements that need a separately authorized resource adapter."""
+    return tuple(
+        kind.value
+        for kind, patterns in _RESOURCE_PATTERNS.items()
+        if any(pattern.search(text) for pattern in patterns)
+    )
 
 
 def _resources(

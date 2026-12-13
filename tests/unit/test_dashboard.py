@@ -1,11 +1,9 @@
-import asyncio
 import hashlib
 import json
 import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -521,76 +519,70 @@ def test_qt_creator_handoff_requires_local_capability_token(dashboard_server) ->
     assert result["project"]["project_id"]
 
 
-def test_dashboard_run_api_queues_existing_testing_service(
-    dashboard_server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, base = dashboard_server
+def test_dashboard_runs_in_place_and_persists_only_summary(dashboard_server, monkeypatch):
+    server, base = dashboard_server
     import dna.dashboard.server as dashboard
+    from dna.requirements.loader import load_requirements
+    from dna.security.integrity import fingerprint
 
-    lock = threading.Lock()
-    record: dict[str, object] = {"status": "RUNNING", "events": [], "requirement_results": []}
-    called = threading.Event()
-    execution_started = threading.Event()
-    release_execution = threading.Event()
+    root = ROOT / "fixtures" / "qt_temperature_app"
+    source = ROOT / "fixtures" / "requirements" / "temperature_requirements.csv"
+    before = fingerprint(root)
+    with _post(base + "/api/connect", {"application": str(root)}) as response:
+        project = json.load(response)["project"]
+    started = threading.Event()
+    release = threading.Event()
 
-    def create(request, settings):
-        return SimpleNamespace(session_id=request.session_id, created_at=datetime.now(UTC))
+    def probe(payload):
+        started.set()
+        release.wait(4)
+        return "BLOCKED", "No accessible window"
 
-    async def execute(request, settings, *, progress_callback=None):
-        execution_started.set()
-        if progress_callback:
-            progress_callback(
-                {
-                    "event_id": "evt-test",
-                    "stage": "build",
-                    "status": "completed",
-                    "message": "Build complete",
-                }
-            )
-        await asyncio.to_thread(release_execution.wait, 3)
-        with lock:
-            record.update(
-                status="COMPLETED",
-                events=[
-                    {
-                        "event_id": "evt-test",
-                        "stage": "build",
-                        "status": "completed",
-                        "message": "Build complete",
-                    }
-                ],
-                requirement_results=[{"requirement_id": "REQ_A", "status": "PASS"}],
-            )
-        called.set()
-        return None
-
-    monkeypatch.setattr(dashboard.testing_service, "create_testing_run", create)
-    monkeypatch.setattr(dashboard.testing_service, "execute_testing_run", execute)
-    monkeypatch.setattr(
-        dashboard.testing_service, "get_run_status", lambda settings, session: dict(record)
-    )
-
+    monkeypatch.setattr(dashboard.desktop, "_bridge", probe)
     payload = {
-        "application": str((ROOT / "fixtures" / "qt_temperature_app").resolve()),
-        "requirements": str(
-            (ROOT / "fixtures" / "requirements" / "temperature_requirements.csv").resolve()
-        ),
-        "prompt": "Focus on the supplied conversion requirements",
+        "application": str(root),
+        "requirements": str(source),
+        "prompt": "Check CSV",
+        "project_id": project["project_id"],
+        "chat_id": project["default_chat"]["chat_id"],
         "trusted_application": True,
+        "process_id": 1,
+        "requirements_fingerprint": load_requirements(source).fingerprint,
     }
-    with _post(base + "/api/runs", payload) as response:
-        started = json.loads(response.read())
-        assert response.status == 202
-    assert execution_started.wait(3)
-    with pytest.raises(HTTPError) as error:
+    with pytest.raises(HTTPError):
         _post(base + "/api/runs", payload)
-    release_execution.set()
-    assert error.value.code == 409
-    assert called.wait(3)
-    with urlopen(base + f"/api/runs/{started['session_id']}", timeout=5) as response:
-        final = json.loads(response.read())
-    assert final["status"] == "COMPLETED"
-    assert final["requirement_results"][0]["status"] == "PASS"
+    payload["oracle_confirmed"] = True
+    with _post(base + "/api/runs", payload) as response:
+        assert response.status == 202
+        session = json.load(response)["session_id"]
+    assert started.wait(3)
+    try:
+        with pytest.raises(HTTPError) as error:
+            _post(base + "/api/runs", payload)
+        assert error.value.code == 409
+    finally:
+        release.set()
+    server._active_run.result(timeout=5)
+    with urlopen(base + "/api/runs/" + session, timeout=5) as response:
+        final = json.load(response)
+    assert final["status"] == "BLOCKED"
+    assert all(row["status"] == "BLOCKED" for row in final["requirement_results"])
+    assert fingerprint(root) == before
+    assert not server.settings.workspace_dir.exists()
+    library = dashboard.DashboardLibrary(server.settings)
+    assert library.summary(session)["status"] == "BLOCKED"
+    assert all(
+        path.suffix in {".pdf", ".sqlite3", ".token", ".sqlite3-wal", ".sqlite3-shm"}
+        for path in library.data_root.rglob("*")
+        if path.is_file()
+    )
+    with urlopen(base + "/api/runs/" + session + "/report.pdf", timeout=5) as response:
+        pdf = response.read()
+    assert b"BLOCKED" in pdf and b"Elapsed seconds" in pdf
+    with _post(base + "/api/reports/" + final["report_id"] + "/delete", {"confirm": True}):
+        pass
+    with urlopen(base + "/api/runs/" + session, timeout=5) as response:
+        assert json.load(response)["report_id"] is None
 
 
 def test_pdf_report_has_valid_structure_and_requirement_details() -> None:
@@ -629,3 +621,61 @@ def test_pdf_report_has_valid_structure_and_requirement_details() -> None:
         }
     )
     assert b"Unresolved: 1" in unknown_pdf
+
+
+def test_launcher_selects_new_chat_for_each_handoff(dashboard_server, monkeypatch):
+    from dna.dashboard import launcher
+
+    server, base = dashboard_server
+    root = ROOT / "fixtures" / "qt_temperature_app"
+    urls = []
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url, **kwargs: urls.append(url))
+    monkeypatch.setattr(launcher, "dashboard_settings", lambda settings, **kwargs: settings)
+    assert launcher._healthy(base, server.handoff_token_path)
+    for _ in range(2):
+        launcher.open_dashboard(root, server.settings, port=server.server_port)
+    project = server.library.projects()[0]
+    assert len(project["chats"]) == 2
+    assert urls[0] != urls[1]
+    for chat, url in zip(project["chats"], urls, strict=True):
+        assert chat["chat_id"] in url and project["project_id"] in url
+        assert url.endswith("#chat") and str(root) not in url
+
+
+def test_incomplete_session_never_resubmitted_on_restart(dashboard_server):
+    from dna.dashboard.library import DashboardLibrary
+
+    server, _ = dashboard_server
+    lib = server.library
+    project = lib.add_project(ROOT / "fixtures" / "qt_temperature_app", {})
+    chat = lib.create_chat(project["project_id"])
+    lib.record_run(
+        session_id="interrupted",
+        project_id=project["project_id"],
+        chat_id=chat["chat_id"],
+        prompt="Check",
+        requirements_path=Path("reviewed.csv"),
+        created_at=datetime.now(UTC).isoformat(),
+    )
+    restarted = DashboardLibrary(server.settings)
+    assert restarted.summary("interrupted")["status"] == "UNKNOWN_OUTCOME"
+    assert not restarted.report_for_run("interrupted")
+
+
+def test_chat_deletion_preserves_unowned_files(dashboard_server):
+    server, base = dashboard_server
+    lib = server.library
+    project = lib.add_project(ROOT / "fixtures" / "qt_temperature_app", {})
+    chat = lib.create_chat(project["project_id"])
+    other = lib.chat_root(chat["chat_id"]) / "attachments" / "not-owned.csv"
+    other.parent.mkdir(parents=True)
+    other.write_text("keep")
+    request = Request(
+        base + "/api/chats/" + chat["chat_id"],
+        data=b'{"confirm":true}',
+        headers={"Content-Type": "application/json"},
+        method="DELETE",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+    assert other.read_text() == "keep"

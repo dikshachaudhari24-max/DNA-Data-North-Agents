@@ -22,6 +22,7 @@ from dna.results.validator import validate_results
 from dna.security.integrity import fingerprint
 from dna.security.path_guard import ensure_within
 from dna.testing.adapters.qt_test import QtTestAdapter
+from dna.testing.interfaces import TestingAdapter
 from dna.testing.ir_codegen import generate_qt_test_source, plan_suite
 from dna.testing.models import (
     BuildResult,
@@ -107,6 +108,15 @@ class TestingEngine:
         if adapters is None:
             self.adapters.register(QtTestAdapter(self.settings))
 
+    def _in_place_adapter(self, adapter_id: str) -> TestingAdapter:
+        adapter = self.adapters.get(adapter_id)
+        if isinstance(adapter, QtTestAdapter):
+            raise ProjectInspectionError(
+                "The legacy Qt Test adapter requires persistent source staging. "
+                "Use the dashboard with an already running interactive application."
+            )
+        return adapter
+
     def run_plan(
         self,
         project: Path,
@@ -131,6 +141,7 @@ class TestingEngine:
             by_id = {item.test_id: item for item in plan.tests}
             ordered = [test_id for test_id in plan.topological_order() if test_id in selected]
             plan = plan.model_copy(update={"tests": tuple(by_id[test_id] for test_id in ordered)})
+        self._in_place_adapter(QtTestAdapter.adapter_id)
         profile = profile_project(project, profile_override)
         profile_fingerprints = profile.fingerprints
         profile_hash = hashlib.sha256(
@@ -267,7 +278,7 @@ class TestingEngine:
                     )
                 }
             )
-        adapter = self.adapters.get(suite.manifest.adapter)
+        adapter = self._in_place_adapter(suite.manifest.adapter)
         started_fingerprints = fingerprint(target, self.settings.inspection_exclusions)
         suite_fingerprints = dict(suite.fingerprints)
         workspace = self.workspace_manager.create()
