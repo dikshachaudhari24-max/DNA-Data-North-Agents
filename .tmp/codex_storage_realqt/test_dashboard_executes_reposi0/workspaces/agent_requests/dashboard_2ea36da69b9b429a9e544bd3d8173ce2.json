@@ -1,0 +1,197 @@
+{
+  "session_id": "dashboard_2ea36da69b9b429a9e544bd3d8173ce2",
+  "run_id": "session_dashboard_2ea36da69b9b429a9e544bd3d8173ce2",
+  "status": "RUNNING",
+  "application_fingerprint": "fffbf9a5f45bdc822fa16ff5750b2439d4ac1a522ada6c3b67f77118c7015d8f",
+  "requirement_fingerprint": "de94bab8fb23953973850534329d2e44c4601f7ea75a24b87810994a9d0e1c5f",
+  "selected_modules": [],
+  "analysis": {
+    "application_id": "qt_temperature_app",
+    "root": "D:\\DNA\\tests\\fixtures\\qt_temperature_app",
+    "classification": "Qt Widgets",
+    "framework_families": [
+      "QtWidgets"
+    ],
+    "build_systems": [
+      "qmake"
+    ],
+    "qt_version": null,
+    "source_files": [
+      "main.cpp",
+      "temperaturewindow.cpp"
+    ],
+    "headers": [
+      "temperaturewindow.h"
+    ],
+    "ui_files": [],
+    "qml_files": [],
+    "modules": [
+      {
+        "module_id": "application",
+        "source_files": [
+          "main.cpp",
+          "temperaturewindow.cpp",
+          "temperaturewindow.h"
+        ],
+        "widgets": [],
+        "dependencies": [],
+        "evidence": [
+          {
+            "path": "main.cpp",
+            "source": "static",
+            "line": null,
+            "uncertainty": 0.0
+          },
+          {
+            "path": "temperaturewindow.cpp",
+            "source": "static",
+            "line": null,
+            "uncertainty": 0.0
+          },
+          {
+            "path": "temperaturewindow.h",
+            "source": "static",
+            "line": null,
+            "uncertainty": 0.0
+          }
+        ]
+      },
+      {
+        "module_id": "conversion",
+        "source_files": [],
+        "widgets": [],
+        "dependencies": [],
+        "evidence": []
+      }
+    ],
+    "widgets": [],
+    "signal_slot_connections": [],
+    "third_party_dependencies": [],
+    "resources": [
+      {
+        "kind": "bluetooth",
+        "status": "suspected",
+        "availability": "unverified",
+        "requires_authorization": true,
+        "evidence": [
+          {
+            "path": "temperaturewindow.cpp",
+            "source": "static",
+            "line": null,
+            "uncertainty": 0.0
+          }
+        ],
+        "affected_requirements": [],
+        "warning": "Suspected bluetooth prerequisite detected. Availability was not probed; operations require an approved test environment and authorization."
+      }
+    ],
+    "supported_adapters": [
+      "qt_test"
+    ],
+    "unsupported_reasons": [],
+    "complexity_score": 29,
+    "complexity_factors": {
+      "functional_modules": 2,
+      "static_widgets": 0,
+      "requirements": 1,
+      "third_party_dependencies": 0,
+      "external_resources": 1,
+      "cross_module_edges": 0
+    },
+    "discovery_notes": [
+      "Static source and .ui discoveries only; the target was not launched.",
+      "Runtime-created widgets and dynamic signal connections need runtime inspection.",
+      "Hardware was not probed and requires explicit environment approval.",
+      "The project-declared Qt version was not independently established."
+    ]
+  },
+  "roadmap": {
+    "complexity": "moderate",
+    "complexity_score": 29,
+    "phases": [
+      {
+        "phase_id": "phase_01_1",
+        "name": "1",
+        "functional_scope": "Convert freezing point",
+        "requirement_ids": [
+          "REQ_TEMP_001"
+        ],
+        "modules": [
+          "conversion"
+        ],
+        "dependencies": [],
+        "required_capabilities": [
+          "qt_test"
+        ],
+        "external_resources": [],
+        "planned_test_ids": [
+          "REQ_TEMP_001_test_1"
+        ],
+        "status": "PLANNED",
+        "evidence_references": [],
+        "warnings": []
+      }
+    ],
+    "requirement_accounting": {
+      "REQ_TEMP_001": "NOT_RUN"
+    },
+    "diagnostics": []
+  },
+  "functional_report": null,
+  "requirement_results": [],
+  "diagnostics": [],
+  "events": [
+    {
+      "event_id": "evt_8098e8fff2ac4577a6eb4b23c99b07b2",
+      "run_id": "dashboard_2ea36da69b9b429a9e544bd3d8173ce2",
+      "type": "RUN_STARTED",
+      "stage": "preflight",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:24.588454Z",
+      "message": "Testing request accepted",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_efe9742703d04c6aa2cbccf040985ee1",
+      "run_id": "dashboard_2ea36da69b9b429a9e544bd3d8173ce2",
+      "type": "APPLICATION_ANALYSIS_COMPLETED",
+      "stage": "analysis",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:24.588454Z",
+      "message": "Static analysis completed",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_6ae5de1f7f4b4fc3ae0fcd1d37c29448",
+      "run_id": "dashboard_2ea36da69b9b429a9e544bd3d8173ce2",
+      "type": "ROADMAP_GENERATED",
+      "stage": "planning",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:24.588454Z",
+      "message": "Validated application roadmap generated",
+      "artifact_ref": null
+    },
+    {
+      "event_id": "evt_d72dd76df3404448ad616d4c4984347e",
+      "run_id": "dashboard_2ea36da69b9b429a9e544bd3d8173ce2",
+      "type": "EXECUTION_STARTED",
+      "stage": "execution",
+      "status": "completed",
+      "timestamp": "2026-12-13T08:45:24.588454Z",
+      "message": "Authorized software-only testing batch started",
+      "artifact_ref": null
+    }
+  ],
+  "operations": [
+    {
+      "operation_id": "eda5b288-6b98-5488-aaf9-831ddc3e0dd9",
+      "kind": "requirement_batch",
+      "status": "STARTED",
+      "started_at": "2026-12-13T08:45:24.591942Z",
+      "completed_at": null,
+      "diagnostics": []
+    }
+  ],
+  "created_at": "2026-12-13T08:45:24.591942Z",
+  "artifact": "D:\\DNA\\.tmp\\codex_storage_realqt\\test_dashboard_executes_reposi0\\workspaces\\agent_requests\\dashboard_2ea36da69b9b429a9e544bd3d8173ce2.json"
+}
