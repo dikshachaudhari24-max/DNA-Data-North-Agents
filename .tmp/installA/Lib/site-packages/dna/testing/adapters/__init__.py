@@ -1,0 +1,1 @@
+"""Concrete deterministic testing adapters."""

@@ -134,7 +134,7 @@ class DashboardAttachmentRequest(StrictModel):
 
 
 class DashboardModelSetupRequest(StrictModel):
-    action: Literal["install_ollama", "download_model"]
+    action: Literal["install_ollama", "download_model", "verify_model"]
     confirmed: bool
 
 
@@ -230,10 +230,8 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         with self._model_lock:
             if self._model_check and not self._model_check.done():
                 return
-            self._model_status["state"] = "checking"
-            self._model_status["message"] = (
-                "Checking the local Ollama service and configured model."
-            )
+            self._model_status.setdefault("state", "checking")
+
             self._model_check = self.model_setup_executor.submit(self._refresh_model_status)
 
     def _refresh_model_status(self) -> None:
@@ -242,13 +240,23 @@ class DashboardHTTPServer(ThreadingHTTPServer):
             if not self.settings.security_local_only or not raw.get("dna_cloud_routes_disabled"):
                 state = "setup_failed"
                 message = "DNA local-only inference policy is not enabled; model setup is blocked."
+            elif not raw.get("server_available") and not raw.get("executable_path"):
+                state = "ollama_not_found"
+                message = "Ollama is unavailable and its executable was not found on PATH."
             elif not raw.get("server_available"):
                 state = "ollama_unavailable"
                 message = "Ollama is unavailable at the configured local endpoint."
+            elif not raw.get("sdk_available") or not raw.get("sdk_reachable"):
+                state = "sdk_unavailable"
+                message = raw.get("warning") or "Repair the Ollama SDK in DNA's Python environment."
             elif not raw.get("model_available"):
                 state = "model_missing"
                 message = f"The configured local model is not installed: {self.settings.llm_model}."
+            elif not self._model_status.get("inference_verified"):
+                state = "unverified"
+                message = "Model installed. Verify local inference to check readiness."
             else:
+                raw["inference_verified"] = True
                 state = "ready"
                 message = f"The configured local model is ready: {self.settings.llm_model}."
             raw.update(
@@ -578,11 +586,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", self.server.settings.llm_model
             ):
                 raise RuntimeError("Configured model tag contains unsupported characters")
-            if not shutil.which("ollama"):
+            if action == "download_model" and not shutil.which("ollama"):
                 raise RuntimeError("The local ollama executable was not found on PATH")
             current = ModelGateway(self.server.settings).status()
             if not current.server_available:
                 raise RuntimeError("Ollama is unavailable at the configured local endpoint")
+            if action == "verify_model" and not current.model_available:
+                raise RuntimeError("Install the configured model before verifying inference")
             if not current.model_available:
                 self._model_progress(
                     message=(
@@ -631,11 +641,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     "message": f"Local inference verified for {self.server.settings.llm_model}.",
                     "checked_monotonic": time.monotonic(),
                     "model_test": verification,
+                    "inference_verified": True,
                 }
             self._finish_model_setup(
                 "ready", "Exact configured model passed DNA's local inference test."
             )
         except Exception as exc:
+            with self.server._model_lock:
+                self.server._model_status["inference_verified"] = False
             self._finish_model_setup(
                 "setup_failed",
                 f"Setup failed ({type(exc).__name__}): {exc}",
@@ -655,6 +668,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             bufsize=1,
             shell=False,
             creationflags=flags,
+            env={**os.environ, "OLLAMA_HOST": self.server.settings.llm_base_url},
         )
         output: queue.Queue[str | None] = queue.Queue()
 

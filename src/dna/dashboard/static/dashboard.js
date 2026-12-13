@@ -639,7 +639,10 @@
     const titles = {
       checking: "Checking local Ollama…",
       setup_in_progress: "Local setup in progress",
-      ready: "Local model ready",
+      unverified: "Local inference unverified",
+      ollama_not_found: "Ollama executable unavailable",
+      sdk_unavailable: "Ollama SDK unavailable",
+      ready: "Local inference verified",
       ollama_unavailable: "Ollama unavailable",
       model_missing: "Configured model not downloaded",
       setup_failed: "Model setup needs attention",
@@ -654,9 +657,10 @@
         : message || "Checking DNA’s configured local model.";
     $("#model-status-message").textContent = detail;
     $("#model-label").textContent = `${status.configured_model || "Configured model"} · Local`;
-    $("#install-ollama").classList.toggle("hidden", state !== "ollama_unavailable" || !status.installer_available || setup === "setup_in_progress" || setup === "verifying");
-    $("#manual-ollama").classList.toggle("hidden", state !== "ollama_unavailable" || status.installer_available || setup === "setup_in_progress" || setup === "verifying");
+    $("#install-ollama").classList.toggle("hidden", !["ollama_unavailable", "ollama_not_found"].includes(state) || !status.installer_available || setup === "setup_in_progress" || setup === "verifying");
+    $("#manual-ollama").classList.toggle("hidden", !["ollama_unavailable", "ollama_not_found"].includes(state) || status.installer_available || setup === "setup_in_progress" || setup === "verifying");
     $("#download-qwen").classList.toggle("hidden", state !== "model_missing" || setup === "setup_in_progress" || setup === "verifying");
+    $("#verify-model").classList.toggle("hidden", state !== "unverified");
     $("#model-retry").disabled = setup === "setup_in_progress" || setup === "verifying";
   }
 
@@ -670,10 +674,10 @@
     const status = await api("/api/model/status");
     const model = status.configured_model || "configured local model";
     const size = formatBytes(status.estimated_download_bytes);
-    const description = action === "install_ollama"
+    const description = action === "verify_model" ? `Run one structured local check with ${model}?` : action === "install_ollama"
       ? `DNA will install Ollama from the exact WinGet package Ollama.Ollama. This downloads and installs local software. Continue?`
       : `DNA will download only ${model} (${size}) from the configured Ollama service. No alternate or cloud model will be used. Continue?`;
-    if (!await confirmDialog(action === "install_ollama" ? "Set up Ollama?" : "Download configured model?", description)) return;
+    if (!await confirmDialog(action === "install_ollama" ? "Set up Ollama?" : action === "verify_model" ? "Verify local inference?" : "Download configured model?", description)) return;
     renderModelStatus({ ...status, setup_state: "setup_in_progress", progress: "Starting confirmed setup…" });
     await api("/api/model/setup", "POST", { action, confirmed: true });
     const poll = setInterval(async () => {
@@ -737,6 +741,7 @@
       if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (!$("#send-run").disabled) startRun(); }
     });
     document.querySelectorAll(".nav-item").forEach((link) => link.addEventListener("click", (event) => { event.preventDefault(); showView(link.dataset.view); }));
+    $("#verify-model").addEventListener("click", safeAction(() => setupModel("verify_model")));
     $("#model-retry").addEventListener("click", safeAction(refreshModelStatus));
     $("#install-ollama").addEventListener("click", safeAction(() => setupModel("install_ollama")));
     $("#download-qwen").addEventListener("click", safeAction(() => setupModel("download_model")));
@@ -749,6 +754,6 @@
     if (health.model) $("#model-label").textContent = `${health.model} · Local`;
   }).catch(() => {});
   refreshModelStatus();
-  setInterval(() => refreshModelStatus().catch(() => {}), 15000);
+  setInterval(() => api("/api/model/status").then(renderModelStatus).catch(() => {}), 3000);
   refreshLibrary().catch((error) => showChatError(error.message));
 })();

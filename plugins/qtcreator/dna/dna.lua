@@ -9,9 +9,10 @@ return {
     Category = "Development",
     Description = "Open the local DNA testing dashboard for the active Qt Creator project.",
     Dependencies = {
-        { Id = "lua", Version = "15.0.0" },
+        { Name = "Lua", Version = "15.0.0", Required = true },
     },
     Type = "Script",
+    printToOutputPane = true,
     setup = function()
         require("init").setup()
     end,

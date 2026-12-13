@@ -259,7 +259,15 @@ def _qmake_candidates(settings: Settings, metadata: dict[str, Any]) -> list[_Can
         return (int(non_desktop), int(width_mismatch), name)
 
     candidates.extend(sorted(discovered, key=preference))
-    return _unique(candidates)
+    return [
+        candidate for candidate in _unique(candidates)
+        if not _excluded_kit(candidate.path)
+    ]
+
+
+def _excluded_kit(path: Path) -> bool:
+    kit = path.parent.parent.name.lower()
+    return kit.startswith(("wasm", "android", "ios", "winrt", "msvc", "tvos", "watchos"))
 
 
 def _qt_roots() -> list[Path]:
@@ -448,6 +456,9 @@ def _choose_qmake(
             if candidate.explicit:
                 break
             continue
+        if _excluded_kit(path):
+            reason = f"Select a Windows desktop MinGW kit. Unsupported kit: {path}"
+            return ToolInfo(_QMAKE, "unsupported", str(path), detail=reason), {}, [reason]
         values: dict[str, str] = {}
         query_probes: list[_Probe] = []
         for key in query_keys:
@@ -480,7 +491,7 @@ def _choose_qmake(
                 if candidate.explicit:
                     break
                 continue
-            if "g++" not in spec.lower():
+            if spec.lower() != "win32-g++":
                 last = ToolInfo(
                     _QMAKE,
                     "unsupported",
@@ -758,7 +769,7 @@ def _build_toolchain(
     if make_info.status != "installed":
         problems.append(f"mingw32-make status: {make_info.status}")
     spec = query["QMAKE_XSPEC"]
-    if "g++" not in spec.lower():
+    if spec.lower() != "win32-g++":
         problems.append(f"qmake reports unsupported compiler family: {spec}")
     if not compiler_target:
         problems.append("Compiler target architecture could not be verified against Qt")
@@ -839,11 +850,15 @@ def detect_environment(
         if event_callback
         else _probe("git", None, [], ["--version"], True)
     )
-    cmake = _probe("cmake", None, [], ["--version"])
-    ninja = _probe("ninja", None, [], ["--version"])
+    # Neither executable is used by the qmake adapter. Inventory only.
+    optional = []
+    for name in ("cmake", "ninja"):
+        location = shutil.which(name)
+        optional.append(ToolInfo(name, "found" if location else "missing", location,
+                                 found=bool(location), detail="Optional tool; not launched"))
     return EnvironmentReport(
         platform.platform(),
         sys.version.split()[0],
-        [git, *qt_tools, cmake, ninja],
+        [git, *qt_tools, *optional],
         toolchain=profile,
     )

@@ -5,4 +5,6 @@ $version = & python -c 'import sys; print(f"{sys.version_info.major}.{sys.versio
 if ($version -ne '3.12') { throw "Python 3.12 required; found $version. No system installation was changed." }
 python -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-& .\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -e .
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+& .\.venv\Scripts\python.exe -m pip install --no-build-isolation -e .
+if ($LASTEXITCODE -ne 0) { throw 'DNA installation failed' }

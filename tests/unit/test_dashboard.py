@@ -394,7 +394,7 @@ def test_legacy_library_and_run_records_are_imported_without_deleting_artifacts(
     [
         (False, False, "ollama_unavailable"),
         (True, False, "model_missing"),
-        (True, True, "ready"),
+        (True, True, "unverified"),
     ],
 )
 def test_model_status_distinguishes_ollama_and_configured_model(
@@ -404,6 +404,9 @@ def test_model_status_distinguishes_ollama_and_configured_model(
     import dna.dashboard.server as dashboard
 
     raw = {
+        "sdk_available": True,
+        "sdk_reachable": True,
+        "executable_path": "ollama.exe",
         "server_available": server_available,
         "model_available": model_available,
         "dna_cloud_routes_disabled": True,

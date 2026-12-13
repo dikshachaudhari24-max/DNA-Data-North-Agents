@@ -23,6 +23,10 @@ where = ["src"]
 "dna.prompts" = ["*.txt"]
 "dna.dashboard" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg"]
 
+[tool.setuptools.data-files]
+"share/dna/plugins/qtcreator/dna" = ["plugins/qtcreator/dna/*.lua", "plugins/qtcreator/dna/*.xml", "plugins/qtcreator/dna/*.svg"]
+"share/dna/scripts" = ["scripts/install_qtcreator_plugin.ps1"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra -m 'not real_qt'"

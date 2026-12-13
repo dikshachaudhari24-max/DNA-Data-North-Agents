@@ -53,6 +53,10 @@ class OllamaProvider:
             and not self.settings.llm_fallback_enabled
             and not self.settings.security_allow_external_inference
         )
+        try:
+            self._get_client()
+        except ModelUnavailableError:
+            pass
         sdk_available = self._sdk_available
         sdk_reachable: bool | None = None
         try:
@@ -243,7 +247,7 @@ class OllamaProvider:
         self._last_inference_error = None
         return ModelResponse(
             request_id=request.request_id,
-            model=str(getattr(response, "model", self.settings.llm_model)),
+            model=str(getattr(response, "model", "")),
             content=content,
             complete=done,
             finish_reason=reason,

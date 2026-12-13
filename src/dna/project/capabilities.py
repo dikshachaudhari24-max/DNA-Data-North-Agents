@@ -6,6 +6,7 @@ class CapabilitySet(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    adapter_version: str = "1.0"
     adapter_id: str
     frameworks: tuple[str, ...]
     qt_versions: tuple[str, ...]

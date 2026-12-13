@@ -1,6 +1,6 @@
 param(
     [string]$QtCreatorConfigRoot = (Join-Path $env:APPDATA 'QtProject\qtcreator'),
-    [string]$DnaExecutable = 'dna'
+    [string]$DnaExecutable
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,7 +13,17 @@ if (-not (Test-Path -LiteralPath (Join-Path $pluginSource 'dna.lua'))) {
     throw "DNA Qt Creator extension source was not found: $pluginSource"
 }
 if ([string]::IsNullOrWhiteSpace($DnaExecutable)) {
-    throw 'DnaExecutable cannot be blank.'
+    $repoVenvDna = Join-Path $repoRoot '.venv\Scripts\dna.exe'
+    if (Test-Path -LiteralPath $repoVenvDna -PathType Leaf) {
+        $DnaExecutable = $repoVenvDna
+    } else {
+        $dnaOnPath = Get-Command dna -ErrorAction SilentlyContinue
+        if ($dnaOnPath) {
+            $DnaExecutable = $dnaOnPath.Source
+        } else {
+            throw 'DNA CLI was not found. Pass -DnaExecutable with the full path to dna.exe.'
+        }
+    }
 }
 
 New-Item -ItemType Directory -Path $pluginTarget -Force | Out-Null
