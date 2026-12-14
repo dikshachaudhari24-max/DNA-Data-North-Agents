@@ -211,8 +211,14 @@ def inspect_runtime(
             raise ValueError("Runtime inspection returned a malformed control descriptor")
         if descriptor["process_id"] != pid or descriptor["evidence_type"] != "runtime_uia":
             raise ValueError("Runtime control ownership or evidence is invalid")
-        if not all(isinstance(value, str) for value in descriptor["hierarchy"]):
+        if not all(
+            isinstance(node, dict)
+            and all(isinstance(node.get(key), str) for key in ("automation_id", "accessible_name", "control_type"))
+            for node in descriptor["hierarchy"]
+        ):
             raise ValueError("Runtime control hierarchy is malformed")
+        if not all(isinstance(value, str) for key in ("automation_id", "accessible_name", "runtime_id") for value in [descriptor[key]]):
+            raise ValueError("Runtime control identifiers are malformed")
         if not all(isinstance(value, str) for key in ("supported_patterns", "supported_actions", "supported_observations") for value in descriptor[key]):
             raise ValueError("Runtime capability metadata is malformed")
     if not isinstance(detail.get("complete"), bool) or not isinstance(detail.get("limitations"), list):

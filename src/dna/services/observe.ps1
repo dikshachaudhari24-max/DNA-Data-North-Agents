@@ -97,7 +97,9 @@ try {
         }
         $proc.Refresh()
         if ($proc.HasExited -or $proc.StartTime.ToUniversalTime().Ticks.ToString() -ne $stamp -or $proc.Path -ne $request.expectedPath -or $proc.MainWindowHandle.ToInt64() -ne $handle.ToInt64()) { Stop-DnaCheck 'Process identity changed during inspection' }
-        Finish-DnaObservation INSPECTED @{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family; controls=$inventory; complete=(!$limited); limitations=$(if($limited){@('Control limit reached')}else{@()})}
+        $limitations = [System.Collections.Generic.List[string]]::new()
+        if ($limited) { $limitations.Add('Control limit reached') }
+        Finish-DnaObservation INSPECTED @{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family; controls=@($inventory); complete=(!$limited); limitations=@($limitations.ToArray())}
     }
     if ($request.discoveryRoot) {
         $prefix = ([string]$request.discoveryRoot).TrimEnd('\') + '\'
