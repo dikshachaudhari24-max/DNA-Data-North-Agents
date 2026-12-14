@@ -22,8 +22,9 @@ def project(tmp_path):
     root.mkdir()
     (root / "app.pro").write_text("QT += widgets\n")
     (root / "panel.ui").write_text(
-        '<ui><widget class="QPushButton" name="refreshNow"/>'
-        '<widget class="QLabel" name="response"/></ui>'
+        '<ui><widget class="QMainWindow" name="mainWindow">'
+        '<widget class="QWidget" name="panel"><widget class="QPushButton" name="refreshNow"/>'
+        '<widget class="QLabel" name="response"/></widget></widget></ui>'
     )
     csv = tmp_path / "oracle.csv"
     csv.write_text("requirement_id,description,expected\nR1,Refresh the panel,verified\n")

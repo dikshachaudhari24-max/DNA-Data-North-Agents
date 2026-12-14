@@ -890,8 +890,9 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
     project_file = root / "control.pro"
     project_file.write_text("QT += widgets")
     (root / "control.ui").write_text(
-        '<ui><widget class="QPushButton" name="updateView"/>'
-        '<widget class="QLabel" name="stateView"/></ui>'
+        '<ui><widget class="QMainWindow" name="mainWindow">'
+        '<widget class="QWidget" name="panel"><widget class="QPushButton" name="updateView"/>'
+        '<widget class="QLabel" name="stateView"/></widget></widget></ui>'
     )
     csv = tmp_path / "requirements.csv"
     csv.write_text("requirement_id,description,expected\nR1,Update view,independent\n")
