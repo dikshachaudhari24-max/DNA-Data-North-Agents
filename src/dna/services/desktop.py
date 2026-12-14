@@ -194,6 +194,29 @@ def inspect_runtime(
     if (detail.get("pid") != pid or detail.get("path") != before[0]
             or detail.get("stamp") != before[1] or not isinstance(detail.get("controls"), list)):
         raise ValueError("Runtime inspection returned invalid identity")
+    required = {
+        "automation_id": str, "accessible_name": str, "control_type": str,
+        "process_id": int, "parent_automation_id": (str, type(None)),
+        "parent_accessible_name": (str, type(None)), "parent_control_type": (str, type(None)),
+        "hierarchy": list, "window": dict, "enabled": bool, "is_offscreen": bool,
+        "supported_patterns": list, "supported_actions": list,
+        "supported_observations": list, "read_only": (bool, type(None)),
+        "runtime_id": str, "evidence_type": str,
+    }
+    for descriptor in detail["controls"]:
+        if not isinstance(descriptor, dict) or any(
+            key not in descriptor or not isinstance(descriptor[key], kind)
+            for key, kind in required.items()
+        ):
+            raise ValueError("Runtime inspection returned a malformed control descriptor")
+        if descriptor["process_id"] != pid or descriptor["evidence_type"] != "runtime_uia":
+            raise ValueError("Runtime control ownership or evidence is invalid")
+        if not all(isinstance(value, str) for value in descriptor["hierarchy"]):
+            raise ValueError("Runtime control hierarchy is malformed")
+        if not all(isinstance(value, str) for key in ("supported_patterns", "supported_actions", "supported_observations") for value in descriptor[key]):
+            raise ValueError("Runtime capability metadata is malformed")
+    if not isinstance(detail.get("complete"), bool) or not isinstance(detail.get("limitations"), list):
+        raise ValueError("Runtime inspection completeness metadata is malformed")
     state, after = _bridge({"pid": pid})
     if state != "READY" or not isinstance(after, dict) or (after.get("path"), after.get("stamp")) != before:
         raise ValueError("Process identity changed during runtime inspection")

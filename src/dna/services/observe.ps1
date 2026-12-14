@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $request = [Console]::ReadLine() | ConvertFrom-Json
 $dispatched = $false
 function Finish-DnaObservation($state, $detail) {
-    [Console]::WriteLine((@{state=$state; detail=$detail} | ConvertTo-Json -Compress))
+    [Console]::WriteLine((@{state=$state; detail=$detail} | ConvertTo-Json -Depth 20 -Compress))
     exit 0
 }
 # Only fixed diagnostics cross the bridge. Never return provider exception text.
