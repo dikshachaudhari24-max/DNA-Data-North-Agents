@@ -1,5 +1,19 @@
 # Part 3 Implementation Checklist
 
+# Part 5 runtime selector resolver
+
+- [x] Inspect production static selector dispatch and native exact-only lookup.
+- [x] Build trusted structural/runtime identity contracts on the server, preserving review and oracle bindings.
+- [x] Resolve within authorized process/main window; bounded exact and structurally verified qualified candidates; reject duplicates and stale RuntimeIds.
+- [x] Repeat identity and capability checks in the native invocation before each action and observation; retain no-replay and attempted-dispatch evidence.
+- [x] Add read-only production diagnostic without static fallback or action dispatch.
+- [x] Dedicated native resolver and production-path tests: 27 passed. Initial harness launch with `-File` was blocked by Windows script execution policy; harness now uses the same `-Command` invocation as the production bridge and existing tests, without changing system policy. Default regression before new tests: 343 passed, 1 deselected.
+- [x] Dashboard resolution evidence and reconciliation propagation added; trusted resolution remains server-side behind existing MCP/LangGraph approval and single-use boundaries. Production dispatch tests verify structural contracts, independent oracle preservation and stopping after uncertain dispatch.
+- [x] Read-only native diagnostic attempted for authorized reference PID 15428: `Selected process is not an authorized project candidate`; no static fallback or native actions. Existing `test_dashboard_executes_repository_qt_fixture` explicitly attempted: failed HTTP 400 `Select a chat and PID, review and confirm the independent oracle` because its legacy payload lacks reviewed approval/PID fields. No resolution/native actions were reached; not counted as passed.
+- [x] Full regressions and quality checks: **370 passed, 1 deselected** in 102.60s using `.venv\Scripts\python.exe -B -m pytest tests/unit tests/integration -q --tb=short --basetemp=.tmp/part5-final -p no:cacheprovider`. Dedicated resolver module: **27 passed**. Final documentation protection: **1 passed**. Ruff passed; mypy passed for 115 source files; JavaScript syntax and PowerShell AST passed. The separately attempted opt-in native test failed before dispatch as recorded above, and is not included in the passing default count.
+- [x] Generic report: `docs/PART5_IMPLEMENTATION.md`; existing historical `docs/phase_05.md` retained. Production changes: `services/resolution.py`, desktop dispatch and native bridge, reconciliation and dashboard result evidence; diagnostic: `scripts/verify_runtime_resolution.py`; tests: `tests/unit/test_runtime_resolution.py`.
+- Live read-only resolution and native action verification remain externally unverified. Main-window-only scope is preserved; other windows are not scanned or implicitly authorized. Parts 6–9 remain unstarted. Independent read-only command: `.\.venv\Scripts\python.exe -B scripts\verify_runtime_resolution.py --project D:\QTAutoTest --requirements D:\DNA\debug_requirements.csv --pid 15428` (replace PID with the current authorized visible process).
+
 ## Part 3A — Static perception
 - [x] Preserved inventory/provenance and verified the production static diagnostic on `D:\QTAutoTest` (7 controls, complete).
 

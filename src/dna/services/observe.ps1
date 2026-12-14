@@ -3,7 +3,12 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $request = [Console]::ReadLine() | ConvertFrom-Json
 $dispatched = $false
+$dispatchCount = 0
+$resolutions = @{}
 function Finish-DnaObservation($state, $detail) {
+    if ($request.reportResolution -eq $true -and $request.stamp -and !$request.resolveOnly) {
+        $detail = @{observation=$detail; resolution=@{targets=$resolutions; dispatched=$dispatched; dispatch_count=$dispatchCount; status=$state; reason=$(if($state -ne 'OBSERVED'){$detail}else{$null})}}
+    }
     [Console]::WriteLine((@{state=$state; detail=$detail} | ConvertTo-Json -Depth 20 -Compress))
     exit 0
 }
@@ -29,11 +34,68 @@ function Get-DnaPattern($item, $pattern, $name) {
     return $result
 }
 function Find-DnaControl($key, $kind) {
+    $proc.Refresh()
+    if ($proc.HasExited -or $proc.StartTime.ToUniversalTime().Ticks.ToString() -ne $request.stamp -or $proc.Path -ne $request.path) { Stop-DnaCheck 'PROCESS_MISMATCH: process identity changed' }
+    if ($proc.MainWindowHandle.ToInt64() -ne $request.handle) { Stop-DnaCheck 'WINDOW_MISMATCH: main window changed' }
     $script:failure = "$scope - UIA lookup or control access denied"
-    $condition = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::AutomationIdProperty, [string]$key)
-    $items = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+    $property = $request.controls.PSObject.Properties[[string]$key]
+    if (!$property) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: target contract missing' }
+    $contract = $property.Value
+    if ($contract.static_id -cne $key) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: malformed target contract' }
+    $all = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    if ($all.Count -gt 500) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: control bound exceeded' }
+    $items = @()
+    $rejection = 'NOT_FOUND: no identity candidate'
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    foreach ($candidate in $all) {
+        $c = $candidate.Current
+        $id = [string]$c.AutomationId
+        $reviewed = $contract.runtime
+        # Exact IDs may use any separator. Dot-qualified leaf matching is only a
+        # candidate mechanism and requires the static structural contract below.
+        $identityMatch = if ($reviewed.automation_id) { $id -ceq $reviewed.automation_id } else {
+            $id -ceq $key -or ($contract.hierarchy.Count -gt 1 -and $id.EndsWith('.' + $key, [StringComparison]::Ordinal))
+        }
+        if (!$identityMatch) { continue }
+        if ($c.ProcessId -ne $proc.Id) { Stop-DnaCheck 'PROCESS_MISMATCH: candidate owner' }
+        if ($kind -notcontains $c.ControlType) { $rejection='UNSUPPORTED_CAPABILITY: control role'; continue }
+        if ($contract.window_id -and $window.Current.AutomationId -cne $contract.window_id) { $rejection='WINDOW_MISMATCH: owning window'; continue }
+        $parents = @(); $parent = $walker.GetParent($candidate); $depth = 0
+        while ($null -ne $parent -and $depth -lt 16) {
+            if ($parent.Current.ProcessId -ne $proc.Id) { break }
+            $parents = ,([string]$parent.Current.AutomationId) + $parents
+            if ([Windows.Automation.Automation]::Compare($parent,$window)) { break }
+            $parent = $walker.GetParent($parent); $depth++
+        }
+        if ($depth -ge 16) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: hierarchy bound exceeded' }
+        if ($contract.hierarchy.Count -gt 1) {
+            $required = @($contract.hierarchy | Select-Object -SkipLast 1)
+            if ($parents.Count -ne $required.Count) { $rejection='HIERARCHY_CONFLICT: ancestor count'; continue }
+            $conflict = $false
+            for ($h=0; $h -lt $required.Count; $h++) {
+                if ($parents[$h] -cne $required[$h] -and $parents[$h] -cne ($required[0..$h] -join '.')) { $conflict = $true }
+            }
+            if ($conflict) { $rejection='HIERARCHY_CONFLICT: ancestor identity'; continue }
+        }
+        $rid = @($candidate.GetRuntimeId() | ForEach-Object { [string]$_ }) -join '.'
+        if ($reviewed.runtime_id -and $rid -cne $reviewed.runtime_id) { Stop-DnaCheck 'STALE_IDENTITY: RuntimeId changed' }
+        if ($reviewed.process_id -and $reviewed.process_id -ne $c.ProcessId) { Stop-DnaCheck 'PROCESS_MISMATCH: reviewed owner' }
+        if ($reviewed.control_type -and $reviewed.control_type -cne $c.ControlType.ProgrammaticName) { Stop-DnaCheck 'STALE_IDENTITY: control role changed' }
+        if ($reviewed.parent_automation_id -and (!$parents.Count -or $parents[-1] -cne $reviewed.parent_automation_id)) { Stop-DnaCheck 'HIERARCHY_CONFLICT: reviewed parent changed' }
+        if ($reviewed.hierarchy.Count -gt 1) {
+            $approvedParents = @($reviewed.hierarchy | Select-Object -SkipLast 1 | ForEach-Object { [string]$_.automation_id })
+            if (($approvedParents -join "`n") -cne ($parents -join "`n")) { Stop-DnaCheck 'HIERARCHY_CONFLICT: reviewed ancestry changed' }
+        }
+        if ($reviewed.window.automation_id -and $reviewed.window.automation_id -cne $window.Current.AutomationId) { Stop-DnaCheck 'WINDOW_MISMATCH: reviewed window changed' }
+        $items += $candidate
+    }
+    if (!$items.Count) { Stop-DnaCheck $rejection }
+    if ($items.Count -ne 1) { Stop-DnaCheck 'AMBIGUOUS: multiple identity candidates' }
     Test-DnaControl $items $kind $proc.Id
+    $resolved = $items[0]
+    $rid = @($resolved.GetRuntimeId() | ForEach-Object { [string]$_ }) -join '.'
+    if ($script:resolutions.ContainsKey([string]$key) -and $script:resolutions[[string]$key].runtime_id -cne $rid) { Stop-DnaCheck 'STALE_IDENTITY: resolved control recreated' }
+    $script:resolutions[[string]$key] = @{status='RESOLVED'; static_id=$key; automation_id=$resolved.Current.AutomationId; runtime_id=$rid; process_id=$proc.Id; window_handle=$request.handle; candidate_count=1}
     return $items[0]
 }
 function Read-DnaText($item) {
@@ -152,6 +214,10 @@ try {
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
     if ($window.Current.ProcessId -ne $proc.Id) { Stop-DnaCheck 'Main window owner changed' }
     $textTypes = @([Windows.Automation.ControlType]::Text,[Windows.Automation.ControlType]::Edit)
+    if ($request.steps.Count -lt 1 -or $request.steps.Count -gt 8 -or $request.outputs.Count -lt 1 -or $request.outputs.Count -gt 8) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: malformed operation bounds' }
+    foreach ($entry in $request.controls.PSObject.Properties) {
+        if (!$entry.Name -or $entry.Name.Length -gt 512 -or $entry.Value.static_id -cne $entry.Name -or $entry.Value.hierarchy.Count -gt 16) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: malformed identity contract' }
+    }
     $outputs = @()
     foreach ($key in $request.outputs) {
         $scope = "Output $($outputs.Count + 1)"
@@ -177,6 +243,7 @@ try {
         $actions += @{scope=$scope; step=$step; element=$control; kind=$kind; operation=$operation}
     }
     foreach ($action in $actions) {
+        if ($request.resolveOnly -eq $true) { continue }
         $scope = $action.scope
         $current = Find-DnaControl $action.step.target $action.kind
         $failure = "$scope - cannot verify control identity"
@@ -189,7 +256,11 @@ try {
                 [string](Read-DnaText $same)
             }
         )
+        $current = Find-DnaControl $action.step.target $action.kind
+        $action.operation = Get-DnaPattern $current $(if ($action.step.action -eq 'click') { [Windows.Automation.InvokePattern]::Pattern } else { [Windows.Automation.ValuePattern]::Pattern }) $(if ($action.step.action -eq 'click') { 'Invoke' } else { 'Value' })
+        if ($action.step.action -eq 'set_text' -and $action.operation.Current.IsReadOnly) { Stop-DnaCheck 'Read-only input' }
         $dispatched = $true
+        $dispatchCount++
         if ($action.step.action -eq 'click') { $action.operation.Invoke() }
         else {
             $action.operation.SetValue([string]$action.step.value)
@@ -197,6 +268,7 @@ try {
         }
     }
     $previous = $null
+    if ($request.resolveOnly -eq $true) { Finish-DnaObservation RESOLVED @{targets=$resolutions; dispatched=$false; dispatch_count=0} }
     for ($i = 0; $i -lt 12; $i++) {
         Start-Sleep -Milliseconds 150
         $stable = $null -ne $previous
@@ -215,6 +287,6 @@ try {
     }
     Finish-DnaObservation UNKNOWN_OUTCOME 'No stable text change after final action'
 } catch {
-    if ($dispatched) { Finish-DnaObservation UNKNOWN_OUTCOME 'Observation lost after dispatch' }
+    if ($dispatched) { Finish-DnaObservation UNKNOWN_OUTCOME "Observation lost after dispatch; attempted actions: $dispatchCount" }
     Finish-DnaObservation BLOCKED $failure
 }

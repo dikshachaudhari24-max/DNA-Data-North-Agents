@@ -418,11 +418,25 @@ def execute(
                 continue
             targets = [check["target"] for check in item.assertions]
             try:
-                state, value = _bridge(
-                    {**identity, "steps": list(item.instructions), "outputs": targets}
+                from dna.services.resolution import ResolutionError, resolution_request
+
+                payload = resolution_request(
+                    facts if review is not None else record["analysis"],
+                    identity,
+                    list(item.instructions),
+                    targets,
                 )
+                payload["reportResolution"] = True
+            except ResolutionError as exc:
+                row["diagnostics"] = [str(exc)]
+                continue
+            try:
+                state, value = _bridge(payload)
             except Exception:
                 state, value = "UNKNOWN_OUTCOME", "Lost UI Automation response."
+            if isinstance(value, dict) and "resolution" in value:
+                row["resolution"] = value["resolution"]
+                value = value.get("observation")
             if state == "OBSERVED":
                 if (
                     isinstance(value, list)

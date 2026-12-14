@@ -93,6 +93,7 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
                         "actual": actual,
                         "status": verdict,
                         "evidence_reference": reference,
+                        "resolution": evidence.get("resolution"),
                         "diagnostics": [note] if note else evidence.get("diagnostics", []),
                     }
                 )
