@@ -25,6 +25,7 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
     inspection: dict[str, Any] = dict(state.get("inspection", {}))
     review = batch.review
     integrity: dict[str, Any] = {"source_before": review.source, "oracle_before": review.oracle}
+    integrity["normalized_hash"] = review.normalized_hash
     rows = []
     issues = []
     status = "BLOCKED"

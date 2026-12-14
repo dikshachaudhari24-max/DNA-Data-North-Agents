@@ -11,6 +11,7 @@ from dna.core.config import Settings
 from dna.llm.gateway import ModelGateway
 from dna.llm.models import ModelRequest
 from dna.planning.analysis import Outcome, analyze
+from dna.planning.interpretation import Interpretation, interpret, normalize
 from dna.requirements.loader import RequirementSet
 from dna.requirements.models import Requirement, RequirementStatus
 from dna.services.desktop import ADAPTERS, unsupported
@@ -38,7 +39,9 @@ def _content_hash(requirements: RequirementSet) -> str:
 class Review(StrictModel):
     analysis: list[Outcome] = Field(default_factory=list, max_length=500)
     analysis_calls: int = Field(default=0, ge=0, le=10)
-    content_hash: str | None = None
+    interpretations: list[Interpretation]
+    normalized_hash: str
+    content_hash: str
     source: str = Field(pattern=r"^[0-9a-f]{64}$")
     oracle: str = Field(pattern=r"^[0-9a-f]{64}$")
     proposals: dict[str, Proposal] = Field(default_factory=dict, max_length=10)
@@ -151,7 +154,17 @@ def propose(
     )
     calls = 0
     elapsed = 0.0
-    for item, outcome in zip(requirements.requirements, coverage, strict=True):
+    decisions = [
+        interpret(row, o.finding)
+        for row, o in zip(requirements.requirements, coverage, strict=True)
+    ]
+    normalized = [
+        normalize(row, d) for row, d in zip(requirements.requirements, decisions, strict=True)
+    ]
+    for item, outcome, decision in zip(normalized, coverage, decisions, strict=True):
+        if decision.reason:
+            blocked[item.requirement_id] = decision.reason
+            continue
         if not can_apply_missing_steps(item):
             continue
         key = item.requirement_id
@@ -244,11 +257,38 @@ def propose(
         analysis_calls=analysis_calls,
         oracle=requirements.fingerprint,
         content_hash=_content_hash(requirements),
+        interpretations=decisions,
+        normalized_hash=_identity(decisions, normalized, proposed),
         proposals=proposed,
         blocked=blocked,
         calls=calls + analysis_calls,
         elapsed_ms=round(elapsed + analysis_ms, 2),
     )
+
+
+def _identity(
+    decisions: list[Interpretation], items: list[Requirement], plans: dict[str, Proposal]
+) -> str:
+    payload = [
+        [d.model_dump(mode="json") for d in decisions],
+        [item.model_dump(mode="json", exclude={"source_file"}) for item in items],
+        {k: v.model_dump(mode="json") for k, v in plans.items()},
+    ]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def reviewed_rows(review: Review, requirements: RequirementSet) -> list[Requirement]:
+    if review.oracle != requirements.fingerprint or review.content_hash != _content_hash(
+        requirements
+    ):
+        raise ValueError("Requirement input changed")
+    items = [
+        normalize(r, d)
+        for r, d in zip(requirements.requirements, review.interpretations, strict=True)
+    ]
+    if _identity(review.interpretations, items, review.proposals) != review.normalized_hash:
+        raise ValueError("Reviewed oracle or plan changed")
+    return items
 
 
 def resolve(
@@ -258,11 +298,10 @@ def resolve(
         not facts["supported"]
         or review.source != facts["source_fingerprint"]
         or review.oracle != requirements.fingerprint
-        or (review.content_hash is not None and review.content_hash != _content_hash(requirements))
         or requirements.diagnostics
     ):
         raise ValueError("Project or oracle changed")
-    items = {item.requirement_id: item for item in requirements.requirements}
+    items = {item.requirement_id: item for item in reviewed_rows(review, requirements)}
     if len(items) != len(requirements.requirements) or not items:
         raise ValueError("Unique nonempty requirements required")
     for key, proposal in review.proposals.items():

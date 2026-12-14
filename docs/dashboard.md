@@ -60,15 +60,20 @@ Build detection is separate. qmake features, CMake configure steps and custom co
 
 ### Requirement analysis during review
 
-Every preview submits normalized rows for local intent classification when the configured model is available. This includes unsupported, incomplete and fully structured rows, even without a selected project. DNA sends descriptions, identifiers, action and check metadata and a flag for an existing expectation. Descriptions may themselves contain values. The analysis schema allows only a source row, intent category and clarification flag. These findings are advisory. No expected value is extracted from prose in this phase.
+Every preview submits normalized rows for local intent classification when the configured model is available. This includes unsupported, incomplete and fully structured rows, even without a selected project. DNA sends descriptions, identifiers, action and check metadata and a flag for an existing expectation. Descriptions may themselves contain values. Qwen provides advisory intent, ordered action and input hints, a proposed result and evidence, property, operator, conditions and ambiguity. The model receives no separate structured expected values.
 
-The review displays the batch number, status, intent and diagnostics for each row. A completed analysis requires a matching model response with exactly one finding for that source row. One shared request can cover up to nine rows. Per-row calls indicate participation in a request. Use the preview's `analysis_calls` and `model_calls` for distinct analysis and total requests. Availability checks do not count as inference. Missing, duplicated, malformed and unavailable responses remain explicit. Local context, time and call limits can leave rows marked `LIMIT`. Review smaller inputs in that case.
+DNA independently parses explicit English display clauses such as `When Save is clicked, the application should display Ready.` It checks the model's evidence against the description and compares the result role, literal and check semantics. A number in a control name, input or condition alone supplies no expectation. The review shows model diagnostics separately from the verified check. A deterministic match can remain valid even if inference fails. Unrecognized prose without an independent oracle requires clarification. An explicit CSV expectation or assertion stays intact. Conflicting recognized results block execution until corrected and reviewed.
+
+Exact display literals become text equality assertions before missing-step planning. The target stays blank until an approved plan supplies a validated output. Numeric comparisons, unchanged state and transitions are shown as interpreted but unsupported by the desktop adapter. The review retains the original document fingerprint and hashes the parsed input, interpreted evidence, normalized rows and proposed plans. Execution reloads the input and checks these identities using the reviewed interpretation without repeating inference. Any change requires fresh review.
+
+The review displays the batch number, status, intent and diagnostics for each row. A completed analysis requires a matching model response with exactly one finding for that source row. One shared request can cover up to three rows depending on token budgets. Per-row calls indicate participation in a request. Use the preview's `analysis_calls` and `model_calls` for distinct analysis and total requests. Availability checks do not count as inference. Missing, duplicated, malformed and unavailable responses remain explicit. Local context, time and call limits can leave rows marked `LIMIT`. Review smaller inputs in that case.
 
 Optional missing-step proposals still require verified inference, compatible controls, independent expectations and remaining request budget. Application approval remains separate. The diagnostic below posts a temporary nine-row CSV to the same dashboard preview endpoint using the installed model. Supply an absolute CSV path as an optional argument. It does not request an execution or persist a project.
 
 ```powershell
 Set-Location D:\DNA
 .\.venv\Scripts\python.exe -B scripts\verify_qwen_routing.py
+.\.venv\Scripts\python.exe -B scripts\verify_qwen_routing.py D:\DNA\debug_requirements.csv
 ```
 
 ## Retention

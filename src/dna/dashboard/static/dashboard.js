@@ -533,8 +533,21 @@
     const rows = preview.requirements.map((item) => {
       const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value != null);
       const q = item.qwen;
-      const analysis = q ? `Qwen ${q.analysis_status} ? ${q.model_calls ? "submitted in batch " + q.batch : "no request"} ${q.finding?.intent || ""}${q.finding?.needs_clarification ? " ? clarification suggested" : ""} ${q.diagnostics.join(" ")}` : "Analysis unavailable";
-      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  ${analysis}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      const d = item.interpretation;
+      const analysis = q ? `Qwen ${q.analysis_status} | ${q.model_calls ? "batch " + q.batch : "no request"} | ${q.finding?.intent || "no intent"} ${q.diagnostics.join(" ")}` : "Analysis unavailable";
+      const interpretation = d ? [
+        `Oracle ${d.oracle_validation} | ${d.provenance} | ${item.needs_clarification ? "clarification required" : "no expectation clarification required"}`,
+        `Result clause: ${d.source_evidence || "unresolved"}`,
+        `Interpreted check: ${d.property || "?"} ${d.operator || "?"} ${JSON.stringify(d.expected)}`,
+        `Action hints: ${JSON.stringify(d.actions)}`,
+        d.condition && `Condition: ${d.condition}`,
+        q?.finding?.actions?.length && `Qwen hints (advisory): ${JSON.stringify(q.finding.actions)}`,
+        q?.finding?.ambiguity && `Qwen note (advisory): ${q.finding.ambiguity}`,
+        `Missing-step planning: ${item.can_apply_missing_steps ? "compatible" : "unavailable or unnecessary"}`,
+        d.reason,
+        ...d.diagnostics,
+      ].filter(Boolean).join("\n  ") : "";
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  ${analysis}\n  ${interpretation}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : d?.oracle_validation === "UNSUPPORTED" ? "See interpreted check above" : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
     const issueText = preview.diagnostics.length ? `\ndocument diagnostics: ${preview.diagnostics.join("; ")}` : "";

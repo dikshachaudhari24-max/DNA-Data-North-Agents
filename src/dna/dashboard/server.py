@@ -34,7 +34,14 @@ from dna.core.exceptions import PathValidationError
 from dna.dashboard.library import DashboardLibrary, dashboard_settings
 from dna.llm.gateway import ModelGateway
 from dna.orchestration import desktop as workflow
-from dna.planning.desktop import DesktopBatch, Review, propose, resolve
+from dna.planning.desktop import (
+    DesktopBatch,
+    Review,
+    can_apply_missing_steps,
+    propose,
+    resolve,
+    reviewed_rows,
+)
 from dna.reporting.pdf_reporter import render_testing_report_pdf
 from dna.requirements.documents import FORMATS, extract, fingerprint, load_oracle
 from dna.requirements.loader import MAX_REQUIREMENTS_BYTES
@@ -1140,7 +1147,6 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("Document changed during analysis. Review again.")
         adapter = desktop.ADAPTERS.get(facts.get("classification", ""))
         blockers = [*facts.get("blockers", []), *input_issues]
-        items = list(requirements.requirements)
         review_id = None
         if not self.server.planning_lock.acquire(blocking=False):
             raise ValueError("Another review is being prepared")
@@ -1159,6 +1165,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self.server.planning_lock.release()
         if fingerprint(request.path, typed) != review.oracle:
             raise ValueError("Inputs changed during planning. Review again.")
+        normalized = reviewed_rows(review, requirements)
+        items = normalized
         if request.project_id and facts.get("supported") and not input_issues:
             if source_digest(root) != review.source:
                 raise ValueError("Project changed during planning. Review again.")
@@ -1190,6 +1198,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "review_id": review_id,
                 "model_calls": review.calls,
                 "analysis_calls": review.analysis_calls,
+                "normalized_hash": review.normalized_hash,
                 "analyzed": sum(o.finding is not None for o in review.analysis),
                 "inference_ms": review.elapsed_ms if review else 0,
                 "fingerprint": requirements.fingerprint,
@@ -1200,14 +1209,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "requirement_id": item.requirement_id,
                         "description": item.description,
                         "qwen": outcome.public(),
+                        "interpretation": decision.model_dump(mode="json"),
+                        "needs_clarification": decision.needs_clarification,
+                        "can_apply_missing_steps": can_apply_missing_steps(original),
                         "origin": "Qwen proposal"
                         if review and item.requirement_id in review.proposals
                         else document.kind,
                         "expected": item.expected_behavior,
                         "assertions": [dict(assertion) for assertion in item.assertions],
                         "status": "UNRESOLVED"
-                        if not item.expected_behavior
-                        and not any(a.get("expected") is not None for a in item.assertions)
+                        if decision.needs_clarification
                         else item.status.value,
                         "diagnostics": [
                             *item.diagnostics,
@@ -1219,7 +1230,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         if blockers or limitation(item)
                         else "Requires live UI",
                     }
-                    for item, outcome in zip(items, review.analysis, strict=True)
+                    for item, outcome, decision, original in zip(
+                        items, review.analysis, review.interpretations, normalized, strict=True
+                    )
                 ],
             },
         )

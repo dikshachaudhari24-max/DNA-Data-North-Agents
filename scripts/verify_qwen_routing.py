@@ -54,8 +54,9 @@ def main() -> None:
                 server.shutdown()
                 thread.join(timeout=2)
         print(settings.llm_model)
+        print("Reviewed identity", preview["normalized_hash"])
         for row in preview["requirements"]:
-            print(json.dumps(row["qwen"]))
+            print(json.dumps(row))
         print(
             "Analyzed",
             preview["analyzed"],

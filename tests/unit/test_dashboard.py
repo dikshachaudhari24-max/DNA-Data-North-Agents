@@ -1144,7 +1144,11 @@ def test_all_rows_reach_dashboard_analysis(dashboard_server, tmp_path, monkeypat
         row["qwen"]["qwen_analysis_completed"] and row["qwen"]["finding"]["row"] == i
         for i, row in enumerate(rows, 2)
     )
-    for index in (0, 2, 3):
+    assert rows[0]["expected"] == "10"
+    assert rows[0]["interpretation"]["oracle_validation"] == "VALIDATED"
+    assert rows[0]["can_apply_missing_steps"] and not rows[0]["needs_clarification"]
+    assert rows[0]["adapter_status"] == "BLOCKED"
+    for index in (2, 3):
         assert rows[index]["adapter_status"] == "BLOCKED" and rows[index]["expected"] is None
     assert rows[4]["assertions"][0]["expected"] == "independent"
     assert not server._live
