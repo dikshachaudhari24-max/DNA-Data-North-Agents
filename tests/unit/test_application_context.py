@@ -33,8 +33,9 @@ def test_role_conflict_blocks_match(tmp_path):
 def test_static_and_runtime_evidence_remain_separate(tmp_path):
     source=st(text="Declared"); live=rt(name="Observed")
     c=ctx(tmp_path,[source],[live]); json.dumps(c)
-    assert c["controls"][0]["static"]["declared_text"]=="Declared"
-    assert c["controls"][0]["runtime"]["accessible_name"]=="Observed"
+    matched=next(x for x in c["controls"] if x["match_status"]=="MATCHED")
+    assert matched["static"]["declared_text"]=="Declared"
+    assert matched["runtime"]["accessible_name"]=="Observed"
 
 def test_missing_runtime_and_partial_state(tmp_path):
     root=tmp_path/"project"; root.mkdir()

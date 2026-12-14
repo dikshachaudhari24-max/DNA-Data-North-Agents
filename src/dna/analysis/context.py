@@ -42,11 +42,14 @@ def _candidates(source: dict[str, Any], lives: list[dict[str, Any]]) -> list[tup
         id_match = aid == obj or bool(rpath and rpath[-1] == obj)
         parent = runtime.get("parent_automation_id")
         parent_match = bool(len(spath) > 1 and parent and parent.rsplit(".", 1)[-1] == spath[-2])
+        parent_conflict = bool(len(spath) > 1 and parent and not parent_match)
         static_window = source.get("owning_window")
         runtime_window = runtime.get("window", {}).get("automation_id", "")
         window_match = bool(static_window and runtime_window and runtime_window.rsplit(".", 1)[-1] == static_window)
         label_match = bool(source.get("declared_text") and source["declared_text"] == runtime.get("accessible_name"))
         # A name alone never binds identity. Require structural corroboration.
+        if parent_conflict:
+            continue
         if id_match and (parent_match or window_match):
             reasons = ["object identifier corresponds", "compatible control role"]
             if parent_match: reasons.append("parent hierarchy corresponds")
