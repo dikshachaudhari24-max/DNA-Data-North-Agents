@@ -472,6 +472,19 @@ def test_model_setup_state_is_reported_as_in_progress_and_failed(dashboard_serve
     assert failed["error"] == "simulated failure"
 
 
+def test_health_refresh_preserves_completed_setup_failure(dashboard_server):
+    server, _ = dashboard_server
+    # Force the exact formerly failing interleaving without sleeps: a health
+    # refresh completes after a setup worker has recorded its failure.
+    if server._model_check:
+        server._model_check.result(timeout=5)
+    with server._model_lock:
+        server._model_setup = {"setup_state": "setup_failed", "error": "worker failure"}
+    server._refresh_model_status()
+    assert server.model_status()["setup_state"] == "setup_failed"
+    assert server.model_status()["error"] == "worker failure"
+
+
 def test_dashboard_requires_explicit_trust_for_native_execution(dashboard_server) -> None:
     _, base = dashboard_server
     payload = {
@@ -899,7 +912,9 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
         '<widget class="QLabel" name="stateView"/></widget></widget></ui>'
     )
     csv = tmp_path / "requirements.csv"
-    csv.write_text("requirement_id,description,expected\nR1,Update view,independent\n")
+    csv.write_text(
+        "requirement_id,description,expected\nR1,Click updateView and verify output,independent\n"
+    )
     with _post(base + "/api/connect", {"application": str(root)}) as response:
         project = json.load(response)["project"]
     calls = []
@@ -921,7 +936,28 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
         return ModelResponse(
             request_id=request.request_id, model=self.settings.llm_model, content="", complete=True
         ), schema.model_validate(
-            {"steps": [{"action": "click", "target": "updateView"}], "output": "stateView"}
+            {
+                "steps": [
+                    {
+                        "action": "click",
+                        "target_ref": next(
+                            r["ref"]
+                            for r in json.loads(request.user_context)["controls"]
+                            if r["actions"]
+                        ),
+                    }
+                ],
+                "observations": [
+                    {
+                        "property": "text",
+                        "target_ref": next(
+                            r["ref"]
+                            for r in json.loads(request.user_context)["controls"]
+                            if r["observations"]
+                        ),
+                    }
+                ],
+            }
         )
 
     def probe(message):
@@ -949,7 +985,7 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
     row = preview["requirements"][0]
     assert row["origin"] == "Qwen proposal" and row["assertions"][0]["expected"] == "independent"
     assert row["proposal_diagnostics"]["validation"] == "accepted"
-    assert row["proposal_diagnostics"]["parsed_response"]["output"] == "stateView"
+    assert row["proposal_diagnostics"]["compiled_plan"]["output"] == "stateView"
     payload = {
         "application": str(root),
         "requirements": str(csv),

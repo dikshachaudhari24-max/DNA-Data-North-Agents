@@ -61,11 +61,19 @@ def _emit_event(stage: str, status: str, message: str) -> None:
 
 
 @mcp.tool()
-def inspect_application(run_id: str) -> dict[str, object]:
+def inspect_application(run_id: str, process_id: int | None = None) -> dict[str, object]:
     """Inspect the application approved for the current run."""
     project, _ = _context(run_id)
     if "DNA_DESKTOP_AUTH" in os.environ:
-        return desktop.capabilities(project)
+        facts = desktop.capabilities(project)
+        if process_id is not None:
+            from dna.analysis.context import build_application_context
+
+            runtime = desktop.inspect_project_runtime(project, process_id)
+            facts["application_context"] = build_application_context(project, facts, runtime)
+        return facts
+    if process_id is not None:
+        raise ValueError("Runtime inspection requires an approved desktop review")
     inventory = inspect_project(project)
     return inventory.to_dict()
 

@@ -341,8 +341,9 @@ class DashboardHTTPServer(ThreadingHTTPServer):
             }
         with self._model_lock:
             self._model_status = raw
-            if self._model_setup.get("setup_state") not in {"setup_in_progress", "verifying"}:
-                self._model_setup = {"setup_state": "idle"}
+            # A health refresh must not erase a completed setup operation. In particular,
+            # a refresh started before a failed worker can finish after that worker.
+            # Only an explicit new setup operation replaces its terminal outcome.
 
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
@@ -1253,6 +1254,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "proposal_diagnostics": review.proposal_diagnostics.get(
                             item.requirement_id, {}
                         ),
+                        "planning_context": review.context_diagnostics.get(item.requirement_id, {}),
                         "interpretation": decision.model_dump(mode="json"),
                         "needs_clarification": decision.needs_clarification,
                         "can_apply_missing_steps": can_apply_missing_steps(original),

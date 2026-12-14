@@ -535,6 +535,8 @@
       const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value != null);
       const q = item.qwen;
       const d = item.interpretation;
+      const planning = item.proposal_diagnostics || {};
+      const catalog = item.planning_context?.selected_context || [];
       const analysis = q ? `Qwen ${q.analysis_status} | ${q.model_calls ? "batch " + q.batch : "no request"} | ${q.finding?.intent || "no intent"} ${q.diagnostics.join(" ")}` : "Analysis unavailable";
       const interpretation = d ? [
         `Oracle ${d.oracle_validation} | ${d.provenance} | ${item.needs_clarification ? "clarification required" : "no expectation clarification required"}`,
@@ -548,7 +550,7 @@
         d.reason,
         ...d.diagnostics,
       ].filter(Boolean).join("\n  ") : "";
-      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  ${analysis}\n  ${interpretation}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : d?.oracle_validation === "UNSUPPORTED" ? "See interpreted check above" : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Planning: ${planning.planning_status || "Not proposed"}; ${planning.runtime_readiness || "Requires live UI"}\n  Controls: ${catalog.map(c => `${c.ref}: ${c.label}`).join(", ")}\n  Reference plan: ${JSON.stringify(planning.parsed_response || null)}\n  ${analysis}\n  ${interpretation}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : d?.oracle_validation === "UNSUPPORTED" ? "See interpreted check above" : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
     const issueText = preview.diagnostics.length ? `\ndocument diagnostics: ${preview.diagnostics.join("; ")}` : "";

@@ -72,6 +72,7 @@ def capabilities(root: Path) -> dict[str, Any]:
         issues.append("Unverified external resources. Native actions are blocked.")
     return {
         **facts,
+        "project": str(root.resolve(strict=True)),
         "supported": not issues,
         "build_capabilities": build_capabilities(facts),
         "qt_version": " / ".join(facts.get("qt_majors", [])) or "unknown until runtime",

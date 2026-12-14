@@ -10,6 +10,7 @@ _ACTION_ROLES = {
 }
 _READABLE_ROLES = {
     "QLabel",
+    "Label",
     "QTextBrowser",
     "QLineEdit",
     "QTextEdit",

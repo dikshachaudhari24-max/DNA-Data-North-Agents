@@ -54,6 +54,14 @@ def main() -> None:
                 "application_context_fingerprint": review.application_context_fingerprint,
                 "runtime_error": runtime_error,
                 "proposal_diagnostics": review.proposal_diagnostics,
+                "acceptance": {
+                    "accepted": len(review.proposals),
+                    "requirements": len(review.analysis),
+                    "rejected_or_unplanned": len(review.analysis) - len(review.proposals),
+                },
+                "compiled_proposals": {
+                    key: value.model_dump(mode="json") for key, value in review.proposals.items()
+                },
             },
             indent=2,
             ensure_ascii=False,

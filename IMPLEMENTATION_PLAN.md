@@ -33,3 +33,43 @@
 - [x] Full regression: 293 passed, 1 deselected. The sole deselection is covered by `pyproject.toml`'s default `-m 'not real_qt'` marker filter.
 - [x] Ruff, mypy, dashboard JavaScript syntax, PowerShell AST, and `git diff --check` passed. After the final dead-variable cleanup, Ruff and the 10 focused selector/production-request tests passed again.
 - [x] Final acceptance review completed; Part 4 not started.
+
+# Part 4 — Intelligent planning engine
+
+Latest independent baseline: 292 passed, 1 failed, 1 deselected; the dashboard setup-state failure is under investigation.
+
+- [x] Replace free-form model selectors with bounded reference plans and dynamic schemas.
+- [x] Bind catalogs to project, context, source, requirement and review; compile through trusted evidence.
+- [x] Validate semantic roles, ordered actions, input provenance, capabilities and ambiguity.
+- [x] Preserve independent oracle and explicit deterministic execution paths; classify unsupported sequences.
+- [x] Budget system, catalog, requirement, schema, output and provider overhead.
+- [x] Integrate dashboard, LangGraph and MCP; preserve human approval and single-use execution.
+- [x] Correct dashboard setup-state lifecycle defect with deterministic regression coverage.
+- [x] Add dedicated reference planner/compiler tests and production integration coverage.
+- [x] Extend production diagnostic and attempt repeated actual Qwen inference without native actions.
+- [x] Run full regression, Ruff, mypy, frontend syntax and whitespace checks; record actual evidence.
+
+Execution boundary: Part 5 native selector resolution and Parts 6–8 remain excluded.
+
+## Part 4 implementation and verification evidence
+
+- `planning/references.py` defines strict bounded steps and observations, per-request action/observation reference enums, compact catalogs without selector strings, full evidence resolution, and a pure compiler. SHA-256 binding includes canonical project, source/context fingerprints, requirement content, oracle, catalog and a fresh review scope. Compilation is repeated at `resolve`, used by preview, graph planning and MCP execution. The original independent `apply_proposal` validator remains in the path.
+- Semantic validation checks request-specific roles and action order, rejects ambiguous correspondence and duplicate semantic candidates, rejects disabled/offscreen controls, and distinguishes static provisional, unknown runtime capability and runtime-supported planning. No proposal itself grants execution readiness. Current adapter requires 1–8 actions and 1–8 distinct text observations; read-only plans, branching, state transitions and unsupported properties remain explicitly unsupported. Multiple actions and independent assertions compile without copying model expectations.
+- Budget estimates include system text, full request, dynamic schema, 64-token provider overhead and output reservation. Essential candidates are never dropped to force fitting. Requirement analysis still precedes planning eligibility checks for all ingested rows. No regeneration or native replay was introduced.
+- Dashboard exposes reference catalog, plan, compiled sequence, independent assertions, status and readiness. LangGraph now requests the reviewed runtime PID via the existing read-only MCP inspection tool and retains that authorized snapshot instead of overwriting it with static context. The existing hash-bound, human-approved single-use batch remains unchanged.
+- Dashboard root cause: `_refresh_model_status` unconditionally replaced terminal setup states with `idle`. A health refresh completing after setup failure erased the failure. Removed that reset; only an explicit new setup operation replaces the terminal outcome. Added deterministic coverage forcing health refresh completion after a recorded worker failure, without sleeps or weaker assertions.
+- Initial production-path run: 10 failed, 31 passed because mocks returned the old selector contract and generic fixtures lacked identifiable actions. Updated mock responses to references, made action intent explicit in the two success fixtures, retained rejection/oracle/approval assertions. Follow-up: 36 desktop/interpretation tests passed. New frozen-model test fixtures initially attempted forbidden assignment; corrected to immutable model copies. Dedicated compiler tests then passed (37, subsequently expanded to 41).
+- Integration retest: 57 reference/desktop tests passed, including stale review rejection, graph context preservation and MCP authorized inspection. First complete regression: 331 passed, 1 deselected, before the last integration tests were added.
+- Actual Ollama `qwen3.5:4b-q4_K_M` diagnostics ran twice. Both accepted 2/2 reference proposals: REQ_1 clicked C0002, REQ_2 clicked C0003, both observed C0001/text. Trusted compilation produced the corresponding inspected controls; independent expectations remained 10 and 20. No target actions were performed. Raw local diagnostic artifacts: `.tmp/part4-qwen-1.json`, `.tmp/part4-qwen-2.json`.
+- Each actual planning request estimated 68 system + 76 context + 202 schema + 64 overhead + 768 output = 1,178 tokens of 2,048. The second run requested PID 15428 but authorized runtime collection returned `Selected process is not an authorized project candidate`; `Get-Process QTAutoTest` showed `MainWindowHandle=0`. Both runs therefore demonstrate static-provisional model planning, not live execution or general model reliability.
+- Ruff, mypy (114 source files), JavaScript syntax and whitespace checks passed before the final added tests. Final full regression and repeated dashboard evidence follow below.
+
+## Final Part 4 verification — 2026-12-15
+
+- Complete final suite: **338 passed, 1 deselected**, 76.41 seconds. Command: `.venv\Scripts\python.exe -B -m pytest tests/unit tests/integration -q --tb=short --basetemp=.tmp/part4-final -p no:cacheprovider`.
+- Dedicated reference planner/compiler module: **41 passed**. Covers reference identity and scopes, semantic roles, current-output injection, runtime capabilities, ambiguity, strict schema, dynamic enums/provider propagation, complete budgeting, multi-step/multi-observation production compilation, input provenance and oracle preservation.
+- Dashboard module repeated three times: **27 passed** in each run (20.65s, 20.88s, 21.08s), using separate basetemp directories. Both original endpoint assertion and deterministic worker-order regression passed each time.
+- Sole default deselection: `tests/integration/test_dashboard_real_qt.py::test_dashboard_executes_repository_qt_fixture`, excluded by the repository's `not real_qt` marker setting. Explicit collection confirmed exactly one real_qt test. It was not executed.
+- Final Ruff: all checks passed. Final mypy: no issues in 114 source files. Dashboard JavaScript syntax, PowerShell AST parsing and `git diff --check` passed. Git emitted only existing LF-to-CRLF normalization warnings, no whitespace errors.
+- Implementation and mocked/integration verification complete. Actual Qwen planning verified twice at 2/2 acceptance with static fallback; native runtime-backed planning/execution remains unverified in this agent session because the reference process has no accessible visible window. No Part 5 work or native action replay was performed.
+- Consolidated architecture, actual Qwen responses, changed files, limitations and exact independent PowerShell commands: `docs/PART4_IMPLEMENTATION.md`.

@@ -16,6 +16,24 @@ from dna.requirements.loader import load_requirements
 from dna.services import desktop
 
 
+def reference_reply(request):
+    controls = json.loads(request.user_context)["controls"]
+    return {
+        "steps": [
+            {
+                "action": "click",
+                "target_ref": next(r["ref"] for r in controls if "click" in r["actions"]),
+            }
+        ],
+        "observations": [
+            {
+                "property": "text",
+                "target_ref": next(r["ref"] for r in controls if "text" in r["observations"]),
+            }
+        ],
+    }
+
+
 @pytest.fixture
 def project(tmp_path):
     root = tmp_path / uuid4().hex
@@ -27,7 +45,9 @@ def project(tmp_path):
         '<widget class="QLabel" name="response"/></widget></widget></ui>'
     )
     csv = tmp_path / "oracle.csv"
-    csv.write_text("requirement_id,description,expected\nR1,Refresh the panel,verified\n")
+    csv.write_text(
+        "requirement_id,description,expected\nR1,Click refreshNow and verify output,verified\n"
+    )
     return root, csv
 
 
@@ -63,11 +83,96 @@ def test_offline_stdio_graph_without_native_actions(project):
     assert history and result["functional_report"]["local_inference"]["model_calls"] == 0
 
 
+@pytest.mark.parametrize("stale", [False, True])
+def test_graph_preserves_review_context_and_recompiles_references(project, stale):
+    from dna.analysis.context import build_application_context
+    from dna.orchestration.graph import build_graph
+
+    root, csv = project
+    facts = desktop.capabilities(root)
+    facts["application_context"] = build_application_context(root, facts)
+    # Represents a supplied inspected runtime snapshot. Rebuilding static context
+    # in the graph would lose this identity and must fail this regression.
+    facts["application_context"]["fingerprint"] = "f" * 64
+    facts["context_process_id"] = 123
+    settings = Settings()
+    provider = Mock()
+    provider.generate_structured.side_effect = lambda request: ModelResponse(
+        request_id=request.request_id,
+        model=settings.llm_model,
+        complete=True,
+        content=json.dumps(
+            {"results": [{"row": 2, "intent": "interaction", "needs_clarification": False}]}
+            if request.task == "requirement_analysis"
+            else reference_reply(request)
+        ),
+    )
+    review = propose(
+        load_requirements(csv), facts, settings, True, gateway=ModelGateway(settings, provider)
+    )
+    assert review.proposals
+    if stale:
+        review = review.model_copy(update={"reference_scope": "0" * 32})
+    batch = make_batch(review).model_copy(update={"pid": 123})
+    calls = []
+
+    class Client:
+        async def call(self, name, arguments, timeout_seconds):
+            calls.append((name, arguments))
+            if name == "inspect_application":
+                assert arguments["process_id"] == 123
+                return dict(facts)
+            assert arguments["desktop_batch"]["review"]["proposals"]["R1"]["reference_plan"]
+            return {"operation_status": "BLOCKED", "requirement_results": []}
+
+    graph = build_graph(settings, Client(), batch)
+    state = {
+        "run_id": "agent_" + "a" * 32,
+        "project": str(root),
+        "requirements": str(csv),
+        "workspace": "",
+        "planner": "auto",
+        "events": [],
+        "stage": "preflight",
+        "status": "RUNNING",
+    }
+    result = asyncio.run(graph.ainvoke(state))
+    assert result["inspection"]["application_context"]["fingerprint"] == "f" * 64
+    assert [n for n, _ in calls].count("execute_requirement_batch") == (0 if stale else 1)
+    if stale:
+        assert result["error_stage"] == "planning"
+
+
+def test_mcp_runtime_inspection_uses_authorized_project(project, monkeypatch):
+    import dna.analysis.context as context
+    from dna.mcp_server import __main__ as server
+
+    root, csv = project
+    run_id = "agent_" + "b" * 32
+    monkeypatch.setenv("DNA_MCP_RUN_ID", run_id)
+    monkeypatch.setenv("DNA_MCP_PROJECT", str(root))
+    monkeypatch.setenv("DNA_MCP_REQUIREMENTS", str(csv))
+    monkeypatch.setenv("DNA_DESKTOP_AUTH", "approved")
+    inspected = []
+
+    def inspect(project, pid):
+        inspected.append((project, pid))
+        return {"authorized": True}
+
+    monkeypatch.setattr(desktop, "inspect_project_runtime", inspect)
+    monkeypatch.setattr(context, "build_application_context", lambda root, facts, runtime: runtime)
+    assert server.inspect_application(run_id, 123)["application_context"] == {"authorized": True}
+    assert inspected == [(root.resolve(), 123)]
+    monkeypatch.delenv("DNA_DESKTOP_AUTH")
+    with pytest.raises(ValueError, match="approved desktop"):
+        server.inspect_application(run_id, 123)
+
+
 def model_review(project, overrides=None):
     root, csv = project
     facts = desktop.capabilities(root)
     settings = Settings(llm_enabled=True)
-    data = {"steps": [{"action": "click", "target": "refreshNow"}], "output": "response"}
+    data = {}
     provider = Mock()
 
     def respond(request):
@@ -84,7 +189,7 @@ def model_review(project, overrides=None):
             request_id=request.request_id,
             model=settings.llm_model,
             complete=True,
-            content=json.dumps({**data, **(overrides or {})}),
+            content=json.dumps({**reference_reply(request), **data, **(overrides or {})}),
         )
 
     provider.generate_structured.side_effect = respond
@@ -143,7 +248,7 @@ def test_production_proposal_receives_selected_application_context(project):
         content = (
             {"results": [{"row": 2, "intent": "interaction", "needs_clarification": False}]}
             if request.task == "requirement_analysis"
-            else {"steps": [{"action": "click", "target": "refreshNow"}], "output": "response"}
+            else reference_reply(request)
         )
         return ModelResponse(
             request_id=request.request_id,
@@ -167,11 +272,10 @@ def test_production_proposal_receives_selected_application_context(project):
     assert '"expected":"verified"' not in analysis_request.user_context
     request = next(item for item in requests if item.task == "desktop_steps")
     assert "Refresh" in request.user_context
-    assert "response" in request.user_context
-    assert "refreshNow" in request.user_context
     assert "verified" not in request.user_context
     sent = json.loads(request.user_context)
-    assert {row["selector"] for row in sent["controls"]} == {"refreshNow", "response"}
+    assert len(sent["controls"]) == 2
+    assert all("selector" not in row and "runtime_id" not in row for row in sent["controls"])
     assert all("static" not in row and "runtime" not in row for row in sent["controls"])
     assert all(row["label"] != "10" for row in sent["controls"])
     assert review.application_context_fingerprint == facts["application_context"]["fingerprint"]
@@ -194,14 +298,8 @@ def test_production_proposal_receives_selected_application_context(project):
 def test_reject_untrusted_proposal(project, override):
     review = model_review(project, override)
     assert review.blocked and not review.proposals
-    if override.get("output") == "missing":
-        diagnostic = review.proposal_diagnostics["R1"]
-        assert diagnostic["validation"] == "rejected"
-        assert diagnostic["parsed_response"]["output"] == "missing"
-    if override.get("output") == "10":
-        assert review.blocked["R1"] == (
-            "Qwen returned an output that is not a compatible control identifier."
-        )
+    assert review.proposal_diagnostics["R1"]["validation"] == "rejected"
+    assert review.proposal_diagnostics["R1"]["planning_status"] == "INVALID_MODEL_RESPONSE"
 
 
 def test_revalidate_oracle_and_evidence(project):

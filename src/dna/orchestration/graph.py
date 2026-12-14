@@ -136,7 +136,16 @@ def build_graph(
         )
         try:
             inventory = await client.call(
-                "inspect_application", {"run_id": state["run_id"]}, settings.subprocess_timeout
+                "inspect_application",
+                {
+                    "run_id": state["run_id"],
+                    **(
+                        {"process_id": desktop_batch.review.context_process_id}
+                        if desktop_batch and desktop_batch.review.context_process_id
+                        else {}
+                    ),
+                },
+                settings.subprocess_timeout,
             )
             if inventory.get("classification") not in {
                 "Qt Widgets",
@@ -145,9 +154,10 @@ def build_graph(
                 "Mixed Qt project",
             }:
                 raise ValueError("Project does not contain a supported Qt application")
-            inventory["application_context"] = build_application_context(
-                Path(state["project"]), inventory
-            )
+            if "application_context" not in inventory:
+                inventory["application_context"] = build_application_context(
+                    Path(state["project"]), inventory
+                )
             item = event(
                 state["run_id"],
                 "APPLICATION_INSPECTED",

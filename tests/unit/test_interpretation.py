@@ -164,7 +164,10 @@ def test_review_to_planner_and_replay(tmp_path, monkeypatch):
                 ]
             }
             if request.task == "requirement_analysis"
-            else {"steps": [{"action": "click", "target": "submit"}], "output": "message"}
+            else {
+                "steps": [{"action": "click", "target_ref": "C0002"}],
+                "observations": [{"property": "text", "target_ref": "C0001"}],
+            }
         )
         return ModelResponse(
             request_id=request.request_id,
