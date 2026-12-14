@@ -54,7 +54,7 @@
                 <label>Running application PID (Task Manager) <input id="process-id" type="number" min="1" step="1" placeholder="PID"></label>
                 <button id="find-process" class="quiet-button" type="button">Find running app</button>
                 <span id="runtime-note" role="status"></span>
-                <label><input id="use-ai" type="checkbox"> Ask verified local Qwen for missing steps on review</label>
+                <label><input id="use-ai" type="checkbox"> Qwen analyzes all rows locally. Also request missing steps from verified Qwen</label>
                 <label><input id="keep-csv" type="checkbox"> Keep my next document in this chat</label>
               </div>
               <div class="composer-footer"><label class="oracle-confirm"><input id="oracle-confirm" type="checkbox" disabled><span>I reviewed this input and confirm it is the independent requirements oracle.</span></label><label class="trust-confirm"><input id="trust-application" type="checkbox" disabled><span>I trust this project and authorize the selected mode and scope.</span></label><span id="chat-error" class="error-message" role="alert"></span></div>

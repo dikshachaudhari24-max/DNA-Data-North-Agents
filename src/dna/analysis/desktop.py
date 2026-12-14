@@ -211,6 +211,7 @@ class Findings:
     evidence: list[dict[str, str]] = field(default_factory=list)
     resources: set[str] = field(default_factory=set)
     targets: dict[str, str] = field(default_factory=dict)
+    control_inventory: list[dict[str, Any]] = field(default_factory=list)
     truncated: bool = False
     widgets: bool = False
     quick: bool = False
@@ -247,11 +248,54 @@ class Findings:
                     raise ValueError("invalid UI form")
                 self.widgets = True
                 self.add("screens", Path(path).stem, path)
-                for node in xml.iter("widget"):
-                    kind = node.get("class", "")
+                def property_text(widget: ET.Element, *names: str) -> str | None:
+                    for prop in widget.findall("property"):
+                        if prop.get("name") in names:
+                            value = next(iter(prop), None)
+                            if value is not None and value.text is not None:
+                                return value.text
+                    return None
+
+                def walk(widget: ET.Element, ancestors: list[str], window: str) -> None:
+                    kind = widget.get("class", "")
+                    name = widget.get("name")
+                    valid_name = name if name and re.fullmatch(IDENT, name) else None
+                    chain = [*ancestors, valid_name] if valid_name else ancestors
+                    owner = valid_name if kind in {"QMainWindow", "QDialog", "QWidget"} and not ancestors else window
                     if re.fullmatch(IDENT, kind):
                         self.add("controls", kind, path)
-                        self.control(node.get("name", ""), kind, path)
+                        if valid_name:
+                            self.control(valid_name, kind, path)
+                        if len(self.control_inventory) < 1024:
+                            self.control_inventory.append({
+                                "object_name": valid_name,
+                                "qt_class": kind,
+                                "declared_text": property_text(widget, "text", "title"),
+                                "accessible_name": property_text(widget, "accessibleName"),
+                                "placeholder_text": property_text(widget, "placeholderText"),
+                                "parent": ancestors[-1] if ancestors else None,
+                                "hierarchy": chain,
+                                "owning_window": owner or None,
+                                "source_file": path,
+                                "evidence_type": "static_ui",
+                            })
+                    for child in widget.findall("widget"):
+                        walk(child, chain, owner)
+                    for layout in widget.findall("layout"):
+                        for child in layout.findall("item/widget"):
+                            walk(child, chain, owner)
+                        for child_layout in layout.findall("item/layout"):
+                            walk_layout(child_layout, chain, owner)
+
+                def walk_layout(layout: ET.Element, ancestors: list[str], window: str) -> None:
+                    for child in layout.findall("item/widget"):
+                        walk(child, ancestors, window)
+                    for child in layout.findall("item/layout"):
+                        walk_layout(child, ancestors, window)
+
+                root_widget = xml.find("widget")
+                if root_widget is not None:
+                    walk(root_widget, [], "")
                 if xml.find(".//connection") is not None:
                     self.add("behavior", "Designer signal connections", path)
             else:
@@ -399,6 +443,7 @@ def inspect_project(project: Path) -> dict[str, Any]:
         **detected,
         "classification": family,
         "selectors": facts.targets,
+        "control_inventory": facts.control_inventory,
         "confidence": "Static indicators only"
         if family in {"Qt Quick", "Qt Widgets"}
         else "Insufficient or conflicting evidence",

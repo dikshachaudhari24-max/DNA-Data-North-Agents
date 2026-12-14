@@ -445,7 +445,7 @@
     const owner = selectedChat.chat_id;
     const status = $("#stage-label");
     const previous = status.textContent;
-    const message = $("#use-ai").checked ? "Checking document and requesting eligible local proposals..." : "Checking document and project...";
+    const message = $("#use-ai").checked ? "Analyzing every requirement locally and requesting missing steps..." : "Analyzing requirements with local Qwen...";
     status.textContent = message;
     try {
       return await api("/api/requirements/preview", "POST", {
@@ -531,13 +531,28 @@
 
   async function reviewRequirements(preview, path) {
     const rows = preview.requirements.map((item) => {
-      const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value !== undefined);
-      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value != null);
+      const q = item.qwen;
+      const d = item.interpretation;
+      const analysis = q ? `Qwen ${q.analysis_status} | ${q.model_calls ? "batch " + q.batch : "no request"} | ${q.finding?.intent || "no intent"} ${q.diagnostics.join(" ")}` : "Analysis unavailable";
+      const interpretation = d ? [
+        `Oracle ${d.oracle_validation} | ${d.provenance} | ${item.needs_clarification ? "clarification required" : "no expectation clarification required"}`,
+        `Result clause: ${d.source_evidence || "unresolved"}`,
+        `Interpreted check: ${d.property || "?"} ${d.operator || "?"} ${JSON.stringify(d.expected)}`,
+        `Action hints: ${JSON.stringify(d.actions)}`,
+        d.condition && `Condition: ${d.condition}`,
+        q?.finding?.actions?.length && `Qwen hints (advisory): ${JSON.stringify(q.finding.actions)}`,
+        q?.finding?.ambiguity && `Qwen note (advisory): ${q.finding.ambiguity}`,
+        `Missing-step planning: ${item.can_apply_missing_steps ? "compatible" : "unavailable or unnecessary"}`,
+        d.reason,
+        ...d.diagnostics,
+      ].filter(Boolean).join("\n  ") : "";
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  ${analysis}\n  ${interpretation}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : d?.oracle_validation === "UNSUPPORTED" ? "See interpreted check above" : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
     const issueText = preview.diagnostics.length ? `\ndocument diagnostics: ${preview.diagnostics.join("; ")}` : "";
     return reviewOracle(
-      `Review ${preview.count} parsed requirement(s) from ${path} (${preview.format}). Confirm only explicit expectations. Local planning attempts: ${preview.model_calls || 0} (${preview.inference_ms || 0} ms).`,
+      `Review ${preview.count} parsed requirement(s) from ${path} (${preview.format}). Confirm only explicit expectations. Analyzed ${preview.analyzed ?? 0} of ${preview.count}. Local model requests: ${preview.model_calls || 0} (${preview.inference_ms || 0} ms).`,
       `${rows.join("\n\n")}${extra}${issueText}\n\n${(preview.warnings || []).join("\n")}\nExtracted input\n${preview.extracted || ""}`,
     );
   }

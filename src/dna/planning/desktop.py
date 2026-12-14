@@ -10,6 +10,8 @@ from pydantic import Field
 from dna.core.config import Settings
 from dna.llm.gateway import ModelGateway
 from dna.llm.models import ModelRequest
+from dna.planning.analysis import Outcome, analyze
+from dna.planning.interpretation import Interpretation, interpret, normalize
 from dna.requirements.loader import RequirementSet
 from dna.requirements.models import Requirement, RequirementStatus
 from dna.services.desktop import ADAPTERS, unsupported
@@ -35,7 +37,11 @@ def _content_hash(requirements: RequirementSet) -> str:
 
 
 class Review(StrictModel):
-    content_hash: str | None = None
+    analysis: list[Outcome] = Field(default_factory=list, max_length=500)
+    analysis_calls: int = Field(default=0, ge=0, le=10)
+    interpretations: list[Interpretation]
+    normalized_hash: str
+    content_hash: str
     source: str = Field(pattern=r"^[0-9a-f]{64}$")
     oracle: str = Field(pattern=r"^[0-9a-f]{64}$")
     proposals: dict[str, Proposal] = Field(default_factory=dict, max_length=10)
@@ -65,7 +71,7 @@ _ROLES = {
 _OUTPUT = _ROLES["set_text"] | {"QLabel", "Label", "Text"}
 
 
-def eligible(item: Requirement) -> bool:
+def can_apply_missing_steps(item: Requirement) -> bool:
     if (
         item.instructions
         or item.status != RequirementStatus.INCOMPLETE
@@ -92,7 +98,7 @@ def eligible(item: Requirement) -> bool:
 
 
 def apply_proposal(item: Requirement, proposal: Proposal, facts: dict[str, Any]) -> Requirement:
-    if not eligible(item):
+    if not can_apply_missing_steps(item):
         raise ValueError("An independent, unambiguous text expectation is required")
     adapter = ADAPTERS.get(facts.get("classification", ""))
     if not adapter or not facts["supported"]:
@@ -134,32 +140,55 @@ def propose(
     requirements: RequirementSet,
     facts: dict[str, Any],
     settings: Settings,
-    ready: bool,
+    ready: bool | None = None,
     prompt: str = "",
     gateway: ModelGateway | None = None,
+    *,
+    allow_proposals: bool = True,
 ) -> Review:
     proposed: dict[str, Proposal] = {}
     blocked: dict[str, str] = {}
+    gateway = gateway or ModelGateway(settings)
+    coverage, analysis_calls, analysis_ms = analyze(
+        requirements.requirements, settings, gateway, ready
+    )
     calls = 0
     elapsed = 0.0
-    for item in requirements.requirements:
-        if not eligible(item):
+    decisions = [
+        interpret(row, o.finding)
+        for row, o in zip(requirements.requirements, coverage, strict=True)
+    ]
+    normalized = [
+        normalize(row, d) for row, d in zip(requirements.requirements, decisions, strict=True)
+    ]
+    for item, outcome, decision in zip(normalized, coverage, decisions, strict=True):
+        if decision.reason:
+            blocked[item.requirement_id] = decision.reason
+            continue
+        if not can_apply_missing_steps(item):
             continue
         key = item.requirement_id
-        if not ready or not settings.llm_enabled or not settings.security_local_only:
+        if not outcome.finding:
+            blocked[key] = outcome.diagnostics[0]
+            continue
+        if not allow_proposals:
             blocked[key] = (
                 "Structured steps needed. Verify the configured local model and request proposals."
             )
             continue
-        if not facts["supported"] or not facts.get("selectors"):
+        if not facts.get("supported") or not facts.get("selectors"):
             blocked[key] = "No supported control evidence for a proposal."
             continue
-        if calls >= settings.llm_max_calls_per_batch or elapsed >= 59000:
+        if (
+            gateway.calls_made >= settings.llm_max_calls_per_batch
+            or calls >= settings.llm_max_calls_per_batch
+            or elapsed >= 59000
+        ):
             blocked[key] = "Local planning budget exhausted."
             continue
-        gateway = gateway or ModelGateway(settings)
         context = json.dumps(
             {
+                "intent": outcome.finding.intent,
                 "instruction": prompt[:500],
                 "description": item.description[:1000],
                 "controls": dict(list(facts["selectors"].items())[:40]),
@@ -170,11 +199,16 @@ def propose(
         )
         request = ModelRequest(
             task="desktop_steps",
-            prompt_version="desktop-1",
+            prompt_version="desktop-2-grounded-targets",
             system_prompt=(
-                "Propose only UI steps and one text output ID from the supplied controls. "
-                "Use click or set_text. Only set_text may have a value, "
-                "verbatim from description. Never return expectations, code or verdicts."
+                "Return only supported UI steps and one output selector. Every target and output "
+                "must be copied exactly from the supplied controls map. A selector is a control "
+                "identifier whose mapped value is its Qt class. Never put visible text, an "
+                "expected value, a description, or a class name in a selector field. For an "
+                "output selector, choose only a control whose mapped class is QLabel, Label, "
+                "Text, or another supplied readable output control. Use click for a button. "
+                "Use set_text only when the requirement itself supplies an exact input value. "
+                "Never return, infer, change, or restate expected values, code, or verdicts."
             ),
             user_context=context,
             output_schema=gateway.json_schema(Proposal),
@@ -190,21 +224,71 @@ def propose(
                 raise ValueError("Unexpected model")
             apply_proposal(item, proposal, facts)
             proposed[key] = proposal
-        except Exception:
-            blocked[key] = (
-                "Local inference failed or proposal conflicted with evidence or the oracle."
-            )
+        except Exception as exc:
+            # Keep useful planner diagnostics without returning provider output or arbitrary
+            # exception text, which may contain prompts, document content, or local details.
+            reason = str(exc)
+            if (
+                isinstance(exc, ValueError)
+                and reason == "Output is unavailable or conflicts with requirements"
+            ):
+                blocked[key] = (
+                    "Qwen returned an output that is not a compatible control identifier."
+                )
+            elif isinstance(exc, ValueError) and reason == "Unverified action or target":
+                blocked[key] = (
+                    "Qwen returned an action target that conflicts with inspected controls."
+                )
+            elif isinstance(exc, ValueError) and reason == "Unexpected model":
+                blocked[key] = "Inference response did not match the configured local model."
+            elif isinstance(exc, ValueError) and reason == "Unsupported runtime":
+                blocked[key] = "Project capabilities changed or do not support this proposal."
+            elif isinstance(exc, ValueError):
+                blocked[key] = "Qwen proposal failed the independent plan validator."
+            else:
+                blocked[key] = (
+                    "Local inference failed. Check local model readiness and retry review."
+                )
         finally:
             elapsed += (time.monotonic() - started) * 1000
     return Review(
-        source=facts["source_fingerprint"],
+        source=facts.get("source_fingerprint", "0" * 64),
+        analysis=coverage,
+        analysis_calls=analysis_calls,
         oracle=requirements.fingerprint,
         content_hash=_content_hash(requirements),
+        interpretations=decisions,
+        normalized_hash=_identity(decisions, normalized, proposed),
         proposals=proposed,
         blocked=blocked,
-        calls=calls,
-        elapsed_ms=round(elapsed, 2),
+        calls=calls + analysis_calls,
+        elapsed_ms=round(elapsed + analysis_ms, 2),
     )
+
+
+def _identity(
+    decisions: list[Interpretation], items: list[Requirement], plans: dict[str, Proposal]
+) -> str:
+    payload = [
+        [d.model_dump(mode="json") for d in decisions],
+        [item.model_dump(mode="json", exclude={"source_file"}) for item in items],
+        {k: v.model_dump(mode="json") for k, v in plans.items()},
+    ]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def reviewed_rows(review: Review, requirements: RequirementSet) -> list[Requirement]:
+    if review.oracle != requirements.fingerprint or review.content_hash != _content_hash(
+        requirements
+    ):
+        raise ValueError("Requirement input changed")
+    items = [
+        normalize(r, d)
+        for r, d in zip(requirements.requirements, review.interpretations, strict=True)
+    ]
+    if _identity(review.interpretations, items, review.proposals) != review.normalized_hash:
+        raise ValueError("Reviewed oracle or plan changed")
+    return items
 
 
 def resolve(
@@ -214,11 +298,10 @@ def resolve(
         not facts["supported"]
         or review.source != facts["source_fingerprint"]
         or review.oracle != requirements.fingerprint
-        or (review.content_hash is not None and review.content_hash != _content_hash(requirements))
         or requirements.diagnostics
     ):
         raise ValueError("Project or oracle changed")
-    items = {item.requirement_id: item for item in requirements.requirements}
+    items = {item.requirement_id: item for item in reviewed_rows(review, requirements)}
     if len(items) != len(requirements.requirements) or not items:
         raise ValueError("Unique nonempty requirements required")
     for key, proposal in review.proposals.items():

@@ -25,6 +25,7 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
     inspection: dict[str, Any] = dict(state.get("inspection", {}))
     review = batch.review
     integrity: dict[str, Any] = {"source_before": review.source, "oracle_before": review.oracle}
+    integrity["normalized_hash"] = review.normalized_hash
     rows = []
     issues = []
     status = "BLOCKED"
@@ -116,6 +117,8 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
         local_inference={
             "planner": state["planner"],
             "model_calls": review.calls,
+            "analysis_calls": review.analysis_calls,
+            "analysis": [outcome.public() for outcome in review.analysis],
             "total_inference_ms": review.elapsed_ms,
         },
     )
