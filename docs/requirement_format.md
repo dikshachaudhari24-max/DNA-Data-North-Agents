@@ -1,5 +1,8 @@
 # Requirement CSV format
 
+> For chat and desktop document formats (CSV, PDF, XLSX, DOCX, TXT and Markdown) use the [dashboard guide](dashboard.md) and [Qt Creator installer](qtcreator.md). The older CLI, build and Test IR details below describe development workflows. Desktop runs never stage sources or invoke a build.
+
+
 Phase 3 accepts a local UTF-8 or UTF-8-with-BOM CSV and keeps an exact byte snapshot and SHA-256 fingerprint per run. The original file is never edited. CSV quoting, embedded commas, Unicode, Windows newlines, and multiline fields use Python's standard CSV reader. Input is limited to 5 MB by default.
 
 ## Canonical columns

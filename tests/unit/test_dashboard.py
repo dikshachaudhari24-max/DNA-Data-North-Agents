@@ -521,6 +521,35 @@ def test_qt_creator_handoff_requires_local_capability_token(dashboard_server) ->
     assert result["project"]["project_id"]
 
 
+@pytest.fixture
+def internal_transport(monkeypatch):
+    """Run the same two tools in-process so the native bridge can be replaced."""
+    import os
+    from unittest.mock import patch
+
+    from dna.mcp_server import __main__ as server
+    from dna.mcp_server.client import DNAClient
+
+    async def enter(self):
+        return self
+
+    async def leave(self, *args):
+        self._stderr.finish()
+
+    async def call(self, name, arguments, timeout):
+        env = {key: value for key, value in self.parameters.env.items() if key.startswith("DNA_")}
+        with patch.dict(os.environ, env):
+            if name == "inspect_application":
+                return server.inspect_application(**arguments)
+            assert name == "execute_requirement_batch"
+            return await server.execute_requirement_batch(**arguments)
+
+    monkeypatch.setattr(DNAClient, "__aenter__", enter)
+    monkeypatch.setattr(DNAClient, "__aexit__", leave)
+    monkeypatch.setattr(DNAClient, "call", call)
+
+
+@pytest.mark.usefixtures("internal_transport")
 def test_dashboard_runs_in_place_and_persists_only_summary(dashboard_server, monkeypatch):
     server, base = dashboard_server
     import dna.dashboard.server as dashboard
@@ -556,6 +585,13 @@ def test_dashboard_runs_in_place_and_persists_only_summary(dashboard_server, mon
     with pytest.raises(HTTPError):
         _post(base + "/api/runs", payload)
     payload["oracle_confirmed"] = True
+    with pytest.raises(HTTPError):
+        _post(base + "/api/runs", payload)
+    with _post(
+        base + "/api/requirements/preview",
+        {"path": str(source), "project_id": project["project_id"]},
+    ) as response:
+        payload["review_id"] = json.load(response)["review_id"]
     with _post(base + "/api/runs", payload) as response:
         assert response.status == 202
         session = json.load(response)["session_id"]
@@ -685,6 +721,7 @@ def test_chat_deletion_preserves_unowned_files(dashboard_server):
     assert other.read_text() == "keep"
 
 
+@pytest.mark.usefixtures("internal_transport")
 def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, monkeypatch):
     import csv
     from urllib.parse import parse_qs, urlsplit
@@ -720,7 +757,8 @@ def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, m
             filename = project / "CMakeLists.txt"
             filename.write_text(f"find_package(Qt6 REQUIRED COMPONENTS {module})\n# {marker}")
             before = filename.read_bytes()
-            expanded = shlex.split(args.replace("%{CurrentProject:Path}", project.as_posix()))
+            assert args == 'dashboard-open --project "%{ActiveProject:Path}"'
+            expanded = shlex.split(args.replace("%{ActiveProject:Path}", project.as_posix()))
             assert expanded[:2] == ["dashboard-open", "--project"]
             assert Path(expanded[2]) == project
             launcher.open_dashboard(Path(expanded[2]), settings, port=server.server_port)
@@ -791,6 +829,7 @@ def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, m
             "oracle_confirmed": True,
             "process_id": 1,
             "prompt": "Check reviewed instructions",
+            "review_id": preview["review_id"],
             "requirements_fingerprint": preview["fingerprint"],
             "source_fingerprint": "0" * 64,
         }
@@ -827,3 +866,184 @@ def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, m
         restarted.shutdown()
         restarted.server_close()
         thread.join(2)
+
+
+@pytest.mark.usefixtures("internal_transport")
+def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monkeypatch):
+    from dna.llm.gateway import ModelGateway
+    from dna.llm.models import ModelResponse
+    from dna.services import desktop
+
+    server, base = dashboard_server
+    root = tmp_path / "transient"
+    root.mkdir()
+    project_file = root / "control.pro"
+    project_file.write_text("QT += widgets")
+    (root / "control.ui").write_text(
+        '<ui><widget class="QPushButton" name="updateView"/>'
+        '<widget class="QLabel" name="stateView"/></ui>'
+    )
+    csv = tmp_path / "requirements.csv"
+    csv.write_text("requirement_id,description,expected\nR1,Update view,independent\n")
+    with _post(base + "/api/connect", {"application": str(root)}) as response:
+        project = json.load(response)["project"]
+    calls = []
+    actions = []
+
+    def generate(self, request, schema):
+        calls.append(request.task)
+        assert "independent" not in request.user_context
+        return ModelResponse(
+            request_id=request.request_id, model=self.settings.llm_model, content="", complete=True
+        ), schema.model_validate(
+            {"steps": [{"action": "click", "target": "updateView"}], "output": "stateView"}
+        )
+
+    def probe(message):
+        if "steps" not in message:
+            return "READY", dict(
+                path=str(project_file), stamp="mock", module="Widgets", major="5", qt="mock"
+            )
+        actions.append(message)
+        raise TimeoutError
+
+    monkeypatch.setattr(ModelGateway, "generate", generate)
+    monkeypatch.setattr(desktop, "_bridge", probe)
+    monkeypatch.setattr(
+        server, "model_status", lambda: {"state": "ready", "inference_verified": True}
+    )
+    args = {
+        "path": str(csv),
+        "project_id": project["project_id"],
+        "use_ai": True,
+        "prompt": "Verify the view",
+    }
+    with _post(base + "/api/requirements/preview", args) as response:
+        preview = json.load(response)
+    assert preview["model_calls"] == 1
+    row = preview["requirements"][0]
+    assert row["origin"] == "Qwen proposal" and row["assertions"][0]["expected"] == "independent"
+    payload = {
+        "application": str(root),
+        "requirements": str(csv),
+        "prompt": args["prompt"],
+        "trusted_application": True,
+        "oracle_confirmed": True,
+        "process_id": 1,
+        "review_id": preview["review_id"],
+        "project_id": project["project_id"],
+        "chat_id": project["default_chat"]["chat_id"],
+        "requirements_fingerprint": preview["fingerprint"],
+        "source_fingerprint": preview["analysis"]["source_fingerprint"],
+    }
+    with _post(base + "/api/runs", payload) as response:
+        session = json.load(response)["session_id"]
+    server._active_run.result(timeout=8)
+    with pytest.raises(HTTPError):
+        _post(base + "/api/runs", payload)
+    final = server.library.summary(session)
+    assert final["status"] == "UNKNOWN_OUTCOME"
+    assert final["requirement_results"][0]["status"] == "UNKNOWN_OUTCOME"
+    assert final["functional_report"]["local_inference"]["model_calls"] == 1
+    assert len(actions) == 1 and calls == ["desktop_steps"]
+    assert "independent" not in json.dumps(actions)
+    assert server.library.report_for_run(session)
+
+
+@pytest.mark.usefixtures("internal_transport")
+def test_typed_review_is_single_use_without_file(dashboard_server, tmp_path, monkeypatch):
+    from dna.services import desktop
+
+    server, base = dashboard_server
+    project = tmp_path / "project"
+    project.mkdir()
+    source = project / "ui.pro"
+    source.write_text("QT += widgets")
+    with _post(base + "/api/connect", {"application": str(project)}) as r:
+        selected = json.load(r)["project"]
+    args = {"project_id": selected["project_id"], "prompt": "click refresh => status = updated"}
+    with _post(base + "/api/requirements/preview", args) as r:
+        preview = json.load(r)
+    assert preview["path"] is None and preview["format"] == "Chat"
+    assert preview["requirements"][0]["expected"] == "updated"
+    payload = {
+        **args,
+        "application": str(project),
+        "process_id": 5,
+        "trusted_application": True,
+        "oracle_confirmed": True,
+        "source_fingerprint": preview["analysis"]["source_fingerprint"],
+        "requirements_fingerprint": preview["fingerprint"],
+        "chat_id": selected["default_chat"]["chat_id"],
+    }
+    calls = []
+
+    def probe(request):
+        calls.append(request)
+        if "steps" in request:
+            return "OBSERVED", ["updated"]
+        return "READY", dict(path=str(source), stamp="mock", module="Widgets", major="5", qt="mock")
+
+    monkeypatch.setattr(desktop, "_bridge", probe)
+    with pytest.raises(HTTPError):
+        _post(base + "/api/runs", payload)
+    payload["review_id"] = preview["review_id"]
+    for change in (
+        {"prompt": "altered"},
+        {"oracle_confirmed": False},
+        {"trusted_application": False},
+    ):
+        with pytest.raises(HTTPError):
+            _post(base + "/api/runs", {**payload, **change})
+    assert not calls
+    with _post(base + "/api/runs", payload) as r:
+        session = json.load(r)["session_id"]
+    server._active_run.result(timeout=8)
+    summary = server.library.summary(session)
+    assert summary["status"] == "PASS", summary
+    assert summary["functional_report"]["requirement_source"] == "Chat"
+    assert not list(server.library.data_root.rglob("*.csv"))
+    with pytest.raises(HTTPError):
+        _post(base + "/api/runs", payload)
+    assert len(calls) == 2
+
+
+def test_document_retention_and_cleanup_isolation(dashboard_server, tmp_path):
+    from dna.requirements.documents import extract
+
+    server, base = dashboard_server
+    root = tmp_path / "selected"
+    root.mkdir()
+    (root / "project.pro").write_text("QT += widgets")
+    with _post(base + "/api/connect", {"application": str(root)}) as response:
+        project = json.load(response)["project"]
+    first = project["default_chat"]["chat_id"]
+    other = server.library.create_chat(project["project_id"], "Unrelated")["chat_id"]
+    source = tmp_path / "check.md"
+    source.write_text("click exact => display = reviewed")
+    before = source.read_bytes()
+    args = {"path": str(source), "fingerprint": extract(source).rows.fingerprint}
+    with _post(
+        base + "/api/requirements/preview",
+        {"path": str(source), "project_id": project["project_id"]},
+    ) as r:
+        assert json.load(r)["format"] == "Markdown"
+    with pytest.raises(HTTPError):
+        _post(base + f"/api/chats/{first}/attachments", args)
+    assert not list(server.library.data_root.rglob("*.md"))
+    copies = []
+    for chat in (first, other):
+        with _post(base + f"/api/chats/{chat}/attachments", {**args, "retain": True}) as r:
+            copies.append(Path(json.load(r)["stored_path"]))
+    assert copies[0] != copies[1] and all(f.read_bytes() == before for f in copies)
+    delete = Request(
+        base + f"/api/chats/{first}",
+        data=b'{"confirm":true}',
+        headers={"Content-Type": "application/json"},
+        method="DELETE",
+    )
+    with urlopen(delete, timeout=5) as response:
+        assert response.status == 200
+    assert not copies[0].exists()
+    assert copies[1].read_bytes() == source.read_bytes() == before
+    assert server.library.chat(other)["title"] == "Unrelated"

@@ -1,10 +1,7 @@
-import shutil
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from dna.build.manager import BuildManager
 from dna.build.mingw_adapter import tool_environment
-from dna.build.qmake_adapter import prepare_qmake_project, read_safe_build_options
 from dna.core.config import Settings
 from dna.core.exceptions import CommandExecutionError, CommandTimeoutError, ProjectInspectionError
 from dna.environment.detector import detect_environment
@@ -12,7 +9,6 @@ from dna.environment.models import QtToolchain
 from dna.execution.command_runner import CommandRunner
 from dna.project.models import ProjectInventory
 from dna.results.qt_xml_parser import parse_qt_xml
-from dna.security.integrity import fingerprint
 from dna.security.path_guard import ensure_within
 from dna.testing.interfaces import TestingAdapter
 from dna.testing.models import BuildResult, LoadedSuite, ParsedQtRun, TestSuite
@@ -61,71 +57,9 @@ class QtTestAdapter(TestingAdapter):
     def prepare(
         self, project: Path, inventory: ProjectInventory, suite: LoadedSuite, workspace: Path
     ) -> Path:
-        source_baseline = fingerprint(project)
-        snapshot = ensure_within(workspace / "application_snapshot", workspace)
-        snapshot.mkdir(parents=True, exist_ok=True)
-        selected = [
-            *[
-                source
-                for source in inventory.files["cpp"]
-                if source not in inventory.entry_points and source not in inventory.files["tests"]
-            ],
-            *inventory.files["headers"],
-            *inventory.files["ui"],
-            *inventory.files["qrc"],
-        ]
-        if not selected:
-            raise ProjectInspectionError("No supported application sources were selected")
-        for relative in selected:
-            source = ensure_within(project / relative, project)
-            if not source.is_file() or source.is_symlink():
-                raise ProjectInspectionError(
-                    f"Missing, linked, or unsupported application file: {relative}"
-                )
-            destination = ensure_within(snapshot / relative, workspace)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-            if source.read_bytes() != destination.read_bytes():
-                raise ProjectInspectionError(
-                    f"Application snapshot copy did not verify: {relative}"
-                )
-        for resource in inventory.files["qrc"]:
-            qrc = ET.parse(ensure_within(project / resource, project)).getroot()
-            for file_node in qrc.iter("file"):
-                relative = (Path(resource).parent / (file_node.text or "")).as_posix()
-                source = ensure_within(project / relative, project)
-                if not source.is_file() or source.is_symlink():
-                    raise ProjectInspectionError(f"Qt resource is missing or linked: {relative}")
-                destination = ensure_within(snapshot / relative, workspace)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, destination)
-                if source.read_bytes() != destination.read_bytes():
-                    raise ProjectInspectionError(
-                        f"Qt resource snapshot copy did not verify: {relative}"
-                    )
-        target_test_source = ensure_within(
-            workspace / "generated" / suite.source_path.name, workspace
+        raise ProjectInspectionError(
+            "BLOCKED: source staging is disabled. Use a reviewed desktop session."
         )
-        target_test_source.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(suite.source_path, target_test_source)
-        if target_test_source.read_bytes() != suite.source_path.read_bytes():
-            raise ProjectInspectionError("Trusted test source copy failed its integrity check")
-        suite_manifest_copy = workspace / "generated" / "suite.json"
-        shutil.copy2(suite.root / "suite.json", suite_manifest_copy)
-        if suite_manifest_copy.read_bytes() != (suite.root / "suite.json").read_bytes():
-            raise ProjectInspectionError("Trusted suite manifest copy failed its integrity check")
-        if suite.manifest.execution_mode == "test_ir_runtime":
-            runtime_root = Path(__file__).parents[2] / "native"
-            for name in ("runtime_harness.cpp", "runtime_harness.h"):
-                shutil.copy2(runtime_root / name, snapshot / name)
-            plan_source = suite.root / "plan.json"
-            if not plan_source.is_file():
-                raise ProjectInspectionError("Runtime Test IR plan is missing from the workspace")
-            shutil.copy2(plan_source, workspace / "generated" / "dna_test_plan.json")
-        if source_baseline != fingerprint(project):
-            raise ProjectInspectionError("Project source changed during snapshot preparation")
-        options = read_safe_build_options(project, inventory, suite)
-        return prepare_qmake_project(snapshot, inventory, suite, workspace, options)
 
     def build(self, project_file: Path, workspace: Path) -> BuildResult:
         result = self.build_manager.build(project_file, workspace)

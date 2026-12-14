@@ -18,6 +18,8 @@ from dna.core.config import Settings
 from dna.mcp_server.client import DNAClient
 from dna.orchestration.events import event
 from dna.orchestration.state import AgentState
+from dna.planning.desktop import DesktopBatch, resolve
+from dna.requirements.documents import load_oracle
 from dna.requirements.loader import load_requirements
 from dna.security.integrity import fingerprint
 from dna.security.path_guard import ensure_within
@@ -64,7 +66,9 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
             os.unlink(temporary)
 
 
-def build_graph(settings: Settings, client: DNAClient) -> Any:
+def build_graph(
+    settings: Settings, client: DNAClient, desktop_batch: DesktopBatch | None = None
+) -> Any:
     """Compile the finite graph once for this settings/client configuration."""
 
     def drain_client_events() -> list[dict[str, object]]:
@@ -81,18 +85,26 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
         )
         try:
             project = Path(state["project"]).resolve(strict=True)
-            requirements = Path(state["requirements"]).resolve(strict=True)
-            if not project.is_dir() or not requirements.is_file():
-                raise ValueError("Project and requirements file must exist")
-            if project.is_symlink() or requirements.is_symlink():
-                raise ValueError("Symlinked project or requirements inputs are not allowed")
-            load_requirements(requirements)
+            requirements = Path(state["requirements"]) if state["requirements"] else None
+            if not project.is_dir() or project.is_symlink():
+                raise ValueError("Invalid project")
+            if desktop_batch:
+                inputs = load_oracle(requirements, desktop_batch.typed)
+            else:
+                if not requirements or not requirements.is_file() or requirements.is_symlink():
+                    raise ValueError("A regular requirements file is required")
+                requirements = requirements.resolve(strict=True)
+                inputs = load_requirements(requirements)
+            if desktop_batch and (
+                inputs.fingerprint != desktop_batch.review.oracle or inputs.diagnostics
+            ):
+                raise ValueError("Reviewed requirements changed")
             item = event(
                 state["run_id"], "PREFLIGHT_COMPLETED", "preflight", "Input contracts validated"
             )
             return {
                 "project": str(project),
-                "requirements": str(requirements),
+                "requirements": str(requirements) if requirements else "",
                 "stage": "inspection",
                 "events": [*state["events"], started, item],
             }
@@ -128,6 +140,7 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
             if inventory.get("classification") not in {
                 "Qt Widgets",
                 "Qt Quick/QML",
+                "Qt Quick",
                 "Mixed Qt project",
             }:
                 raise ValueError("Project does not contain a supported Qt application")
@@ -160,6 +173,39 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
     async def plan_route(state: AgentState) -> dict[str, Any]:
         if state.get("error"):
             return {"stage": "finalize"}
+        if desktop_batch:
+            try:
+                reviewed = desktop_batch.review
+                requirements = load_oracle(
+                    Path(state["requirements"]) if state["requirements"] else None,
+                    desktop_batch.typed,
+                )
+                items = resolve(reviewed, requirements, dict(state["inspection"]))
+                selected = set(desktop_batch.selected) or set(items)
+                if not selected <= items.keys():
+                    raise ValueError("Unknown scope")
+                ids = [key for key in items if key in selected]
+                mode = "ai" if reviewed.proposals.keys() & selected else "deterministic"
+                return {
+                    "planner": mode,
+                    "planned_ids": ids,
+                    "stage": "execution",
+                    "events": [
+                        *state["events"],
+                        event(
+                            state["run_id"],
+                            "PLAN_VALIDATED",
+                            "planning",
+                            f"Validated {len(ids)} reviewed rows ({mode})",
+                        ),
+                    ],
+                }
+            except Exception:
+                return {
+                    "error": "Plan no longer matches the oracle or inspection",
+                    "error_stage": "planning",
+                    "stage": "finalize",
+                }
         requirements = load_requirements(Path(state["requirements"]))
         # Explicit, complete Test IR instructions need no model. Prose/incomplete
         # records are delegated to the existing bounded AI requirement planner.
@@ -196,8 +242,13 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
                     "planner": state["planner"],
                     "module": state.get("module"),
                     "phase": state.get("phase"),
+                    **(
+                        {"desktop_batch": desktop_batch.model_dump(mode="json")}
+                        if desktop_batch
+                        else {}
+                    ),
                 },
-                operation_timeout,
+                min(operation_timeout, 90) if desktop_batch else operation_timeout,
             )
         except TimeoutError as exc:
             report = {
@@ -231,6 +282,12 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
             if report.get("operation_status") != "UNKNOWN_OUTCOME"
             else "unknown",
         )
+        if desktop_batch:
+            return {
+                "report": report,
+                "stage": "finalize",
+                "events": [*state["events"], started, batch_event],
+            }
         item = event(
             state["run_id"],
             "REPORT_GENERATED",
@@ -245,6 +302,10 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
         }
 
     async def finalize(state: AgentState) -> dict[str, Any]:
+        if desktop_batch:
+            from dna.orchestration.desktop import reconcile
+
+            return reconcile(state, desktop_batch)
         report = state.get("report")
         if report is None:
             status = "ERROR"
@@ -264,6 +325,8 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
         status = (
             "UNKNOWN_OUTCOME"
             if report.get("operation_status") == "UNKNOWN_OUTCOME"
+            else "BLOCKED"
+            if report.get("operation_status") == "BLOCKED"
             else "FAIL"
             if "FAIL" in statuses
             else "ERROR"
@@ -286,12 +349,19 @@ def build_graph(settings: Settings, client: DNAClient) -> Any:
     graph.add_node("execute_batch", execute)
     graph.add_node("finalize", finalize)
     graph.add_edge(START, "preflight")
-    graph.add_edge("preflight", "inspect")
-    graph.add_edge("inspect", "route_planning")
-    graph.add_edge("route_planning", "execute_batch")
+
+    def route(state: AgentState) -> str:
+        return "failure" if state.get("error") else "continue"
+
+    for source, target in (
+        ("preflight", "inspect"),
+        ("inspect", "route_planning"),
+        ("route_planning", "execute_batch"),
+    ):
+        graph.add_conditional_edges(source, route, {"failure": "finalize", "continue": target})
     graph.add_edge("execute_batch", "finalize")
     graph.add_edge("finalize", END)
-    return graph.compile(checkpointer=MemorySaver())
+    return graph.compile(checkpointer=None if desktop_batch else MemorySaver())
 
 
 async def run_agent(

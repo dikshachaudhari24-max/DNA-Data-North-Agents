@@ -1,0 +1,28 @@
+{
+  "suite_id": "echo",
+  "version": "1.0.0",
+  "adapter": "qt_test",
+  "framework": "QtWidgets",
+  "qt_major": 5,
+  "test_source": "tst_echo.cpp",
+  "test_cases": [
+    {
+      "test_id": "TC001",
+      "name": "Initial text",
+      "function": "testInitial",
+      "description": "Read the initial preview.",
+      "expected": "Ready",
+      "module": "initial"
+    },
+    {
+      "test_id": "TC002",
+      "name": "Echo text",
+      "function": "testEcho",
+      "description": "Enter text and verify the preview.",
+      "expected": "delta",
+      "module": "entry"
+    }
+  ],
+  "cxx_standard": 17,
+  "timeout_seconds": 90
+}

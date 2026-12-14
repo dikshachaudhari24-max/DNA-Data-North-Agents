@@ -307,6 +307,8 @@ async def execute_testing_run(
                 "Validated application roadmap generated",
             )
         )
+        if requirements.source is None:
+            raise ValueError("This file-based operation requires a CSV")
         execution_requirements = requirements.source
         blocked_ids = _unapproved_resource_ids(requirements, analysis)
         if blocked_ids:
@@ -655,6 +657,8 @@ def _unapproved_resource_ids(
 def _write_software_only_snapshot(
     requirements: RequirementSet, blocked_ids: set[str], output_dir: Path
 ) -> Path:
+    if requirements.source is None:
+        raise ValueError("This file-based operation requires a CSV")
     original = requirements.source.read_text(encoding="utf-8-sig")
     reader = csv.DictReader(io.StringIO(original, newline=""))
     if not reader.fieldnames:

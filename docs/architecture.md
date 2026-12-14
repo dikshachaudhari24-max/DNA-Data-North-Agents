@@ -1,6 +1,10 @@
 # DNA architecture
 
-DNA's default execution path is a validated application-independent JSON Test IR and a reusable native Qt runtime harness. The two-button and calculator C++ suites are validation fixtures in `tests/fixtures/native_suites`; the default suite registry is empty.
+The [dashboard](dashboard.md) and Qt Creator action use the [five-node desktop workflow](orchestration.md). The project stays in place. The library stores references and summaries. The independent CSV supplies expectations, while the optional local model proposes steps before approval.
+
+## Historical Test IR architecture
+
+The following design describes the earlier development harness. Application snapshots and generated-suite execution are disabled in the product. Sample suites remain validation fixtures.
 
 ## Components
 

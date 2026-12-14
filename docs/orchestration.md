@@ -1,9 +1,17 @@
-# DNA Orchestration
+# Desktop orchestration
 
-DNA uses a finite LangGraph `StateGraph` to sequence preflight, application inspection, planner routing, one requirement batch, and finalization. State is defined in `dna.orchestration.state.AgentState`. Graph construction sets a recursion limit of 12 and uses an in-memory saver for the active process. The process consumes LangGraph's `values` stream; node-generated `ProgressEvent` values are created only after their operations complete.
+The dashboard prepares the review before the graph. Static analysis and local input parsing supply fingerprints. Fully structured rows need no model. The optional local model proposes actions for eligible incomplete rows. Review and trust are mandatory. The user can reject a proposal before any native dispatch.
 
-`select_planner` selects deterministic planning when every selected requirement has complete structured instructions and assertions. Otherwise, the existing requirement service and bounded local Model Gateway are used. The existing dependency scheduler, build cache, Qt test batching, assertion engine, and report service are reused.
+An approved run creates a transient `AgentState` and validated `DesktopBatch`. One LangGraph invocation streams updates with tracing disabled and no desktop checkpointer. These are the five existing nodes.
 
-The graph does not run each GUI operation as a separate model or MCP request. It delegates one planned requirement batch to the existing service. The service independently validates expected values and actual execution evidence. A functional failure is terminal functional evidence, not a planning correction request.
+| Node | Desktop responsibility |
+| --- | --- |
+| `preflight` | Validate inputs and reload the reviewed input. |
+| `inspect` | Call `inspect_application` for a fresh bounded project inspection. |
+| `route_planning` | Match fingerprints, validate scope, reconstruct checks from the oracle and revalidate approved proposals against selector evidence. |
+| `execute_batch` | Submit at most one authorized `execute_requirement_batch`. The service checks process identity and accessibility, and monitors integrity around dispatch. |
+| `finalize` | Recheck fingerprints, reconcile ordered observations and independently compare strings to the original expectations. |
 
-Each completed run may write a compact atomic JSON terminal checkpoint under `workspace_dir/agent_checkpoints`. Status verification recomputes source and requirement fingerprints and confirms oracle integrity. Active graph state is not durable after process exit, and there is intentionally no resume command that might replay an uncertain UI operation. MCP tool calls have operation-length read timeouts based on the existing model/build/test settings; a timed-out operation is recorded as unknown and is not retried. See [Phase 5 status](phase_05.md) for the open end-to-end blocker and verification results.
+Preflight, inspection or planning failures route to finalization and skip remaining operational nodes. A missing or uncertain batch response cannot earn PASS and is never automatically retried. The graph has a recursion limit of 12, a maximum 150-second run budget and a maximum 90-second batch call, subject to shorter configured limits. Transport cleanup has its own bounds. The dashboard saves the summary and renders the PDF after the graph. A report event requires a saved PDF.
+
+Legacy CLI graph execution has separate checkpoint and event files. A CLI call without an approved desktop batch cannot perform native testing. Phase documents describing the original generated-harness workflow are historical.

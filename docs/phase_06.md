@@ -1,5 +1,8 @@
 # Phase 6: Generic testing request service
 
+> For DNA 0.4 desktop testing use the [dashboard guide](dashboard.md) and [Qt Creator installer](qtcreator.md). The older CLI, build and Test IR details below describe development workflows. Desktop runs never stage sources or invoke a build.
+
+
 ## Implementation status
 
 Phase 6 is **partially implemented; acceptance is not claimed**. DNA now exposes a single typed backend service for static analysis, requirement-aware roadmap preparation, execution, event and status retrieval, report retrieval, and logs. Static discoveries are explicitly labeled and the analyser does not launch the target or probe attached resources. A native execution request requires `trusted_application=true`; that flag is an explicit user trust decision, not an OS sandbox. Application source and CSV oracles remain protected by the existing execution pipeline.

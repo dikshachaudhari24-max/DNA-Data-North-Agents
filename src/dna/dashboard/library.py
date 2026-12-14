@@ -663,7 +663,7 @@ class DashboardLibrary:
         project_id: str,
         chat_id: str,
         prompt: str,
-        requirements_path: Path,
+        requirements_path: Path | str,
         created_at: str,
     ) -> None:
         project = self.project(project_id)

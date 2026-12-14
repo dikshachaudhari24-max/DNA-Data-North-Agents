@@ -14,7 +14,6 @@ Typed configuration with documented precedence, rotating logs, custom exceptions
 - 28 automated tests passed; 0 failed or skipped. Coverage: 94.00%, above the 85% target.
 - `pip check`, Ruff lint, Ruff format check, and mypy passed.
 - CLI help, version, doctor, JSON inspection, widget extraction, and integrity verification passed.
-- `D:\QTAutoTest` was inventoried as a qmake Qt Widgets project. Its `.ui` inventory contains `pushButton`, `pushButton_2`, and `outputLabel`. Its six top-level source/project files were fingerprinted before and after; verification reported no modified, deleted, or added files.
 - Git has no commits yet; new project files are uncommitted. Nothing was committed or pushed.
 
 ## Decisions and limitations

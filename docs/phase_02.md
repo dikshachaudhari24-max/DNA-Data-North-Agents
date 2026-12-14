@@ -2,7 +2,7 @@
 
 ## Architecture
 
-DNA's normal test path consumes a manually authored, validated JSON Test IR. It does not select a calculator or two-button suite. Those apps and their native C++ suites are retained only under `tests/fixtures` to validate DNA itself. The default native suite registry is empty.
+DNA's normal test path consumes a manually authored, validated JSON Test IR. It does not select a calculator or echo suite. Those apps and their native C++ suites are retained only under `tests/fixtures` to validate DNA itself. The default native suite registry is empty.
 
 ```mermaid
 flowchart LR
@@ -46,7 +46,7 @@ python -m dna test --project <project> --plan <plan.json> [--module authenticati
 python -m dna report --run-id <run-id>
 ```
 
-`dna test --suite <id>` remains as an optional compatibility interface for manually trusted native Qt Test extensions. DNA ships no default suite registry. Validation-only native suites are stored in `tests/fixtures/native_suites`; the two-button and calculator app fixtures and all Test IR fixtures are likewise under `tests/fixtures`.
+`dna test --suite <id>` remains as an optional compatibility interface for manually trusted native Qt Test extensions. DNA ships no default suite registry. Validation-only native suites are stored in `tests/fixtures/native_suites`; the echo and calculator app fixtures and all Test IR fixtures are likewise under `tests/fixtures`.
 
 ## Validation and current limits
 
@@ -60,19 +60,15 @@ The shared native `.cpp`/`.h` assets are declared as package data. A wheel smoke
 
 ## Verification record
 
-The runtime harness was exercised with the existing two-button, calculator, login, form, and multi-window fixtures, plus the previously unseen temperature converter fixture. The defective, missing-widget, and compilation-error fixtures verify deterministic failure and build handling. The protected `D:\QTAutoTest` application was also checked in a copied workspace; its independent baseline reported no added, deleted, or changed files before and after execution.
+The runtime harness was exercised with the existing calculator, login, form, and multi-window fixtures, plus the previously unseen temperature converter fixture. The defective, missing-widget, and compilation-error fixtures verify deterministic failure and build handling.
 
-The full regression run passed all 92 tests, including 12 real Qt end-to-end cases, at 85.32% coverage. After adding the runtime action catalog range row and explicit initialization-profile rejection check, the updated real Qt action case and all 78 unit tests passed; appended coverage reached 85.42%, above the 85% gate. Ruff lint/format, mypy, pip check, `dna doctor`, capabilities/adapters, plan/profile CLI, and empty default suite listing passed. The protected `D:\QTAutoTest` native two-button fixture run also passed 2/2; pre/post integrity verification reported zero changed files.
+The full regression run passed all 92 tests, including 12 real Qt end-to-end cases, at 85.32% coverage. After adding the runtime action catalog range row and explicit initialization-profile rejection check, the updated real Qt action case and all 78 unit tests passed; appended coverage reached 85.42%, above the 85% gate. Ruff lint/format, mypy, pip check, `dna doctor`, capabilities/adapters, plan/profile CLI, and empty default suite listing passed.
 ## End-to-end outcomes
 
-The 12 real Qt end-to-end cases account for 22 functional plan/suite scenarios:
+Selected historical results from the Phase 2 fixture runs follow.
 
 | Fixture / path | Result |
 | --- | --- |
-| Correct two-button | 2 PASS |
-| Defective two-button | 1 PASS, 1 FAIL (expected `20`, observed `25`) |
-| Compile-error two-button | 2 BLOCKED on build failure |
-| Missing-widget two-button | 1 PASS, 1 FAIL on missing target |
 | Calculator native fixture | 3 PASS |
 | Calculator Test IR module plan | 2 PASS |
 | Altered-oracle dependency plan | 1 FAIL, 1 BLOCKED |
@@ -81,5 +77,3 @@ The 12 real Qt end-to-end cases account for 22 functional plan/suite scenarios:
 | Multi-window Test IR | 1 PASS |
 | Previously unseen temperature converter | 1 PASS (`32°F` -> `0.0 °C`) |
 | Runtime action catalog | 2 PASS (including numeric range assertion) |
-
-Aggregate: 16 PASS, 3 FAIL, 3 BLOCKED. These outcomes include expected negative fixtures; the pytest end-to-end tests themselves all passed. The separate protected `D:\QTAutoTest` compatibility run passed 2/2, and its pre/post integrity baseline showed no changes.

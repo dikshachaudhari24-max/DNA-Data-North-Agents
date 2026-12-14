@@ -1,5 +1,8 @@
 # Phase 5: Stateful Agent Orchestration
 
+> For DNA 0.4 desktop testing use the [dashboard guide](dashboard.md) and [Qt Creator installer](qtcreator.md). The older CLI, build and Test IR details below describe development workflows. Desktop runs never stage sources or invoke a build.
+
+
 ## Implementation status
 
 Phase 5 is **partially implemented and partially verified**. LangGraph and the official MCP SDK are installed and used. The local graph, persistent stdio MCP session, approved tool discovery, real inspection call, deterministic route, secure checkpoint verification, and direct Qt regression fixtures are present. End-to-end graph execution through the MCP batch reached the existing planning and profile services but stalled at the first toolchain probe (`git --version`) inside the Windows stdio server child. The Qt build and test did not begin. The interrupted run was not replayed. Therefore Phase 5 acceptance is not claimed.

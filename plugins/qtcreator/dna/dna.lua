@@ -2,8 +2,8 @@ return {
     Id = "dnaqtcreator",
     DisplayName = "DNA Qt Testing",
     Name = "DNA Qt Testing",
-    Version = "0.3.0",
-    CompatVersion = "0.3.0",
+    Version = "0.4.1",
+    CompatVersion = "0.4.0",
     VendorId = "datanorthagents",
     Vendor = "Data North Agents",
     Category = "Development",
@@ -15,8 +15,8 @@ return {
     hooks = {
         editors = {
             text = {
-                currentChanged = function(editor)
-                    require("init").attach(editor)
+                currentChanged = function()
+                    require("init").scheduleAttach()
                 end,
             },
         },

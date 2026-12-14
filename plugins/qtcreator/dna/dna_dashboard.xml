@@ -5,7 +5,7 @@
   <category>DNA</category>
   <executable>
     <path>dna</path>
-    <arguments>dashboard-open --project "%{CurrentProject:Path}"</arguments>
+    <arguments>dashboard-open --project "%{ActiveProject:Path}"</arguments>
     <workingdirectory>%{Env:LOCALAPPDATA}</workingdirectory>
   </executable>
 </externaltool>

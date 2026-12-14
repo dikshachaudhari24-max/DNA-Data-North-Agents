@@ -3,24 +3,49 @@ local TextEditor = require("TextEditor")
 local Gui = require("Gui")
 local Utils = require("Utils")
 local icon = Utils.FilePath.fromUserInput("@DNA_ICON@")
-local editors = {}
+local attachments = {}
+local pending = false
 
 local function openDashboard()
     Action.trigger("Tools.External.DNA.OpenDashboard")
 end
 
-local function attach(editor)
-    if not editor then return end
-    for _, existing in ipairs(editors) do
-        if existing == editor then return end
+local function attachCurrent()
+    local editor = TextEditor.currentEditor()
+    local attached = false
+    for index = #attachments, 1, -1 do
+        local entry = attachments[index]
+        if not entry.button:isValid() then
+            table.remove(attachments, index)
+        elseif entry.editor == editor then
+            attached = true
+        end
     end
-    local button = Gui.ToolButton {
-        icon = icon,
+    if not editor or attached then return end
+    -- In Creator 21 the icon option can leave an empty toolbar slot.
+    -- Use the file-backed option and keep a readable label as a fallback.
+    local button = Gui.PushButton {
+        iconPath = icon,
+        text = "DNA",
+        flat = true,
+        fixedSize = { 66, 24 },
         toolTip = "DNA - Test active project",
         onClicked = openDashboard,
     }
     editor:insertExtraToolBarWidget(TextEditor.Side.Right, button)
-    table.insert(editors, editor)
+    table.insert(attachments, { editor = editor, button = button })
+end
+
+-- Qt Creator 21 can deliver an invalid editor to currentChanged. Never use
+-- that argument or capture it in a callback. Resolve the active view afresh.
+local function scheduleAttach()
+    if pending then return end
+    pending = true
+    Utils.waitms_cb(0, function()
+        pending = false
+        local ok, message = pcall(attachCurrent)
+        if not ok then print("DNA toolbar unavailable: " .. tostring(message)) end
+    end)
 end
 
 local function setup()
@@ -32,7 +57,7 @@ local function setup()
         containers = { "QtCreator.Menu.Tools" },
         onTrigger = openDashboard,
     })
-    attach(TextEditor.currentEditor())
+    scheduleAttach()
 end
 
-return { setup = setup, attach = attach }
+return { setup = setup, scheduleAttach = scheduleAttach }

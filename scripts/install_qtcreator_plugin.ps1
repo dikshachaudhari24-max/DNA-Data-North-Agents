@@ -10,6 +10,10 @@ $pluginSource = Join-Path $repoRoot 'plugins\qtcreator\dna'
 $pluginTarget = Join-Path $QtCreatorConfigRoot 'lua-plugins\dna'
 $toolsTarget = Join-Path $QtCreatorConfigRoot 'externaltools'
 
+if (Test-Path -LiteralPath "$pluginTarget.disabled") {
+    throw 'Preserving dna.disabled. Close Qt Creator, back up the DNA files, then restore the folder name to dna before updating. See docs/qtcreator.md.'
+}
+
 $xmlPath = Join-Path $toolsTarget 'dna_dashboard.xml'
 $manifest = Join-Path $pluginTarget 'dna-install.json'
 $owned = @((Join-Path $pluginTarget 'dna.lua'), (Join-Path $pluginTarget 'init.lua'),
@@ -23,7 +27,9 @@ if (Test-Path -LiteralPath $manifest) {
     $hashes = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     foreach ($file in $owned) {
         $name = Split-Path -Leaf $file
-        if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes.$name) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+            $hashes.$name -isnot [string] -or
+            (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hashes.$name) {
             throw "Preserving changed file $file"
         }
     }
@@ -36,11 +42,7 @@ if (Test-Path -LiteralPath $manifest) {
 } elseif ($Uninstall) {
     throw 'No DNA installation manifest was found.'
 } elseif (($owned | Where-Object { Test-Path -LiteralPath $_ })) {
-    if (!(Test-Path -LiteralPath $owned[0]) -or !(Test-Path -LiteralPath $xmlPath) -or
-        !(Select-String -LiteralPath $owned[0] -SimpleMatch 'Id = "dnaqtcreator"') -or
-        !(Select-String -LiteralPath $xmlPath -SimpleMatch '<externaltool id="DNA.OpenDashboard">')) {
-        throw 'Unrecognized installation. Preserving existing files.'
-    }
+    throw 'No DNA ownership manifest. Preserving existing files.'
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $pluginSource 'dna.lua'))) {
@@ -62,18 +64,27 @@ if ([string]::IsNullOrWhiteSpace($DnaExecutable)) {
 
 $DnaExecutable = (Get-Item -LiteralPath $DnaExecutable -ErrorAction Stop).FullName
 if ($DnaExecutable -notmatch '^[A-Za-z]:\\.*\\dna\.exe$') { throw 'Expected a local dna.exe' }
+foreach ($asset in @('dna.lua', 'init.lua', 'dna-logo.svg', 'dna_dashboard.xml')) {
+    if (!(Test-Path -LiteralPath (Join-Path $pluginSource $asset) -PathType Leaf)) {
+        throw "Missing DNA package asset $asset"
+    }
+}
+$init = Get-Content -LiteralPath (Join-Path $pluginSource 'init.lua') -Raw -Encoding UTF8
+$icon = [IO.Path]::GetFullPath($owned[2]).Replace('\', '/')
+$xml = Get-Content -LiteralPath (Join-Path $pluginSource 'dna_dashboard.xml') -Raw -Encoding UTF8
+$tool = ([xml]$xml).externaltool
+if ($tool.id -cne 'DNA.OpenDashboard' -or $tool.executable.path -cne 'dna' -or
+    $tool.executable.arguments -cne 'dashboard-open --project "%{ActiveProject:Path}"' -or
+    !$init.Contains('@DNA_ICON@') -or !$init.Contains('Action.trigger("Tools.External.DNA.OpenDashboard")')) {
+    throw 'Inconsistent DNA extension assets. No files changed.'
+}
+$escapedExecutable = [System.Security.SecurityElement]::Escape($DnaExecutable)
+$xml = $xml.Replace('<path>dna</path>', "<path>$escapedExecutable</path>")
 New-Item -ItemType Directory -Path $pluginTarget -Force | Out-Null
 New-Item -ItemType Directory -Path $toolsTarget -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $pluginSource 'dna.lua') -Destination $pluginTarget -Force
-$init = Get-Content -LiteralPath (Join-Path $pluginSource 'init.lua') -Raw
-$icon = [IO.Path]::GetFullPath($owned[2]).Replace('\', '/')
 [IO.File]::WriteAllText($owned[1], $init.Replace('@DNA_ICON@', $icon), [Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $pluginSource 'dna-logo.svg') -Destination $pluginTarget -Force
-
-$xml = Get-Content -LiteralPath (Join-Path $pluginSource 'dna_dashboard.xml') -Raw
-$escapedExecutable = [System.Security.SecurityElement]::Escape($DnaExecutable)
-$xml = $xml.Replace('<path>dna</path>', "<path>$escapedExecutable</path>")
-$xmlPath = Join-Path $toolsTarget 'dna_dashboard.xml'
 [System.IO.File]::WriteAllText($xmlPath, $xml, [System.Text.UTF8Encoding]::new($false))
 
 $hashes = @{}

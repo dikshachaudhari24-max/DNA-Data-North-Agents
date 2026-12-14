@@ -1,5 +1,8 @@
 # Local inference security policy
 
+> For DNA 0.4 desktop testing use the [dashboard guide](dashboard.md) and [Qt Creator installer](qtcreator.md). The older CLI, build and Test IR details below describe development workflows. Desktop runs never stage sources or invoke a build.
+
+
 ## Application-level controls
 
 - The only accepted provider is Ollama at exactly `http://127.0.0.1:11434`.

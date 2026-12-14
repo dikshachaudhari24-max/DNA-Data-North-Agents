@@ -8,10 +8,10 @@ from dna.cli import main
 
 ROOT = Path(__file__).parents[2]
 CASES = (
-    ("qt_button_app_correct", 0, "completed", 2, 0),
-    ("qt_button_app_defective", 1, "functional_failures", 1, 1),
-    ("qt_button_app_compile_error", 3, "build_failed", 0, 0),
-    ("qt_button_app_missing_widget", 1, "functional_failures", 1, 1),
+    ("qt_echo_correct", 0, "completed", 2, 0),
+    ("qt_echo_defective", 1, "functional_failures", 1, 1),
+    ("qt_echo_compile_error", 3, "build_failed", 0, 0),
+    ("qt_echo_missing_widget", 1, "functional_failures", 1, 1),
 )
 
 
@@ -29,7 +29,7 @@ def test_real_qt_pipeline(
 ) -> None:
     monkeypatch.setenv("DNA_TEST_SUITE_DIR", str(ROOT / "tests" / "fixtures" / "native_suites"))
     project = ROOT / "tests" / "fixtures" / fixture
-    actual_exit = main(["test", "--project", str(project), "--suite", "two_button", "--json"])
+    actual_exit = main(["test", "--project", str(project), "--suite", "echo", "--json"])
     captured = capsys.readouterr()
     report = json.loads(captured.out)
     assert actual_exit == exit_code
@@ -43,10 +43,10 @@ def test_real_qt_pipeline(
         if report["artifacts"]["xml"]
         else status == "build_failed"
     )
-    if fixture == "qt_button_app_defective":
-        assert report["results"][1]["expected"] == "20"
-        assert report["results"][1]["actual"] == "25"
-    if fixture == "qt_button_app_missing_widget":
+    if fixture == "qt_echo_defective":
+        assert report["results"][1]["expected"] == "delta"
+        assert report["results"][1]["actual"] == "DELTA"
+    if fixture == "qt_echo_missing_widget":
         assert "not found" in report["results"][1]["failure_message"].lower()
 
 

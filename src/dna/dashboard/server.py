@@ -1,5 +1,6 @@
 """Loopback-only dashboard API that delegates runs to the testing service."""
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -27,12 +28,16 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError, field_validator
 
+from dna.analysis.desktop import digest as source_digest
 from dna.core.config import Settings
 from dna.core.exceptions import PathValidationError
 from dna.dashboard.library import DashboardLibrary, dashboard_settings
 from dna.llm.gateway import ModelGateway
+from dna.orchestration import desktop as workflow
+from dna.planning.desktop import DesktopBatch, Review, propose, resolve
 from dna.reporting.pdf_reporter import render_testing_report_pdf
-from dna.requirements.loader import load_requirements
+from dna.requirements.documents import FORMATS, extract, fingerprint, load_oracle
+from dna.requirements.loader import MAX_REQUIREMENTS_BYTES
 from dna.security.path_guard import ensure_within
 from dna.services import desktop
 from dna.testing.models import StrictModel
@@ -40,7 +45,6 @@ from dna.testing.models import StrictModel
 _STATIC_ROOT = Path(__file__).with_name("static").resolve()
 _MAX_BODY_BYTES = 64 * 1024
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
-_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 _MODEL_PULL_TIMEOUT = 1800
 _WINGET_INSTALL_TIMEOUT = 1800
 _MODEL_SIZE_ESTIMATES = {"qwen3.5:4b-q4_K_M": 3_300_000_000}
@@ -59,9 +63,9 @@ def _require_local(value: Path) -> None:
 
 def _conversation(value: str) -> str:
     if re.search(
-        r"(`im)(```|#\s*include\b|<\`xml|<ui\b|<widget\b|import QtQuick|"
-        r"\b(`:class|struct|void|int|def|function)\s+\w+\s*[:({]|->\w+\s*\(|"
-        r"\b(`:QT|SOURCES|HEADERS|FORMS)\s*\+`=)",
+        r"(?im)(```|#\s*include\b|<\?xml|<ui\b|<widget\b|import QtQuick|"
+        r"\b(?:class|struct|void|int|def|function)\s+\w+\s*[:({]|->\w+\s*\(|"
+        r"\b(?:QT|SOURCES|HEADERS|FORMS)\s*\+?=)",
         value,
     ):
         raise ValueError("Enter plain testing instructions without source code")
@@ -70,8 +74,9 @@ def _conversation(value: str) -> str:
 
 class DashboardRunRequest(StrictModel):
     application: Path
-    requirements: Path
+    requirements: Path | None = None
     prompt: str = Field(min_length=1, max_length=8000)
+    review_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
     process_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     oracle_confirmed: bool = Field(False, strict=True)
     trusted_application: bool = Field(strict=True)
@@ -84,7 +89,9 @@ class DashboardRunRequest(StrictModel):
 
     @field_validator("application", "requirements")
     @classmethod
-    def require_absolute_path(cls, value: Path) -> Path:
+    def require_absolute_path(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
         _require_local(value)
         if not value.is_absolute():
             raise ValueError("Selected paths must be absolute")
@@ -96,15 +103,22 @@ class DashboardPickerRequest(StrictModel):
 
 
 class DashboardRequirementsPreviewRequest(StrictModel):
+    use_ai: bool = Field(False, strict=True)
+    prompt: str = Field("", max_length=8000)
+    _plain_prompt = field_validator("prompt")(_conversation)
     project_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
-    path: Path
+    path: Path | None = None
 
     @field_validator("path")
     @classmethod
-    def require_local_csv(cls, value: Path) -> Path:
+    def require_local_document(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
         _require_local(value)
-        if not value.is_absolute() or value.suffix.lower() != ".csv" or not value.is_file():
-            raise ValueError("Requirements preview needs an existing local CSV file")
+        if not value.is_absolute() or value.suffix.lower() not in FORMATS or not value.is_file():
+            raise ValueError(
+                "Requirements preview needs a local CSV, PDF, XLSX, DOCX, Markdown or text file"
+            )
         return value
 
 
@@ -113,7 +127,9 @@ class DashboardProjectRequest(StrictModel):
 
     @field_validator("application")
     @classmethod
-    def require_absolute_path(cls, value: Path) -> Path:
+    def require_absolute_path(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
         _require_local(value)
         if not value.is_absolute():
             raise ValueError("Selected application path must be absolute")
@@ -159,8 +175,8 @@ class DashboardAttachmentRequest(StrictModel):
     @classmethod
     def require_local_file(cls, value: Path) -> Path:
         _require_local(value)
-        if not value.is_absolute() or not value.is_file() or value.suffix.lower() != ".csv":
-            raise ValueError("Only an existing local requirements CSV can be attached")
+        if not value.is_absolute() or not value.is_file() or value.suffix.lower() not in FORMATS:
+            raise ValueError("Only an existing local requirements document can be attached")
         return value
 
 
@@ -178,7 +194,9 @@ class CreatorHandoffRequest(StrictModel):
 
     @field_validator("application")
     @classmethod
-    def require_absolute_path(cls, value: Path) -> Path:
+    def require_absolute_path(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
         _require_local(value)
         if not value.is_absolute():
             raise ValueError("Qt Creator project root must be an absolute path")
@@ -223,6 +241,8 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         )
         self._live: dict[str, dict[str, Any]] = {}
         self._run_lock = threading.RLock()
+        self.reviews: dict[str, tuple[float, str, Review]] = {}
+        self.planning_lock = threading.Lock()
         self._report_lock = threading.Lock()
         self._model_lock = threading.RLock()
         self._active_run: Future[None] | None = None
@@ -339,10 +359,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 {
                     "status": "ready",
                     "local_only": True,
-                    "api_version": 3,
+                    "api_version": 4,
                     "proof": hmac.new(
                         self.server.handoff_token.encode(),
-                        ("dna3:" + parsed.query).encode(),
+                        ("dna4:" + parsed.query).encode(),
                         "sha256",
                     ).hexdigest(),
                     "provider": self.server.settings.llm_provider,
@@ -888,7 +908,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if hashlib.sha256(data).hexdigest() != attachment["sha256"]:
             raise ValueError("Stored attachment integrity check failed")
         content_type = (
-            "application/pdf" if attachment["kind"] == "report_pdf" else "text/csv; charset=utf-8"
+            "application/pdf" if attachment["kind"] == "report_pdf" else "application/octet-stream"
         )
         self._bytes(
             HTTPStatus.OK,
@@ -905,24 +925,32 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         request = DashboardAttachmentRequest.model_validate(payload)
         self.server.library.chat(chat_id)
         source = request.path.resolve(strict=True)
-        if source.is_relative_to(self.server.library.data_root) or source.suffix.lower() != ".csv":
-            raise ValueError("Attach an original requirements CSV")
-        if source.stat().st_size > _MAX_ATTACHMENT_BYTES:
-            raise ValueError("Requirements CSV is larger than the 20 MiB attachment limit")
-        source_requirements = load_requirements(source)
+        if (
+            source.is_relative_to(self.server.library.data_root)
+            or source.suffix.lower() not in FORMATS
+        ):
+            raise ValueError("Attach an original requirements document")
+        if source.name.lower() == "cmakelists.txt":
+            raise ValueError("Cannot retain project build descriptions")
+        document = extract(request.path)
+        _conversation(document.extracted)
+        source_requirements = document.rows
+        # Preserve the existing SQLite attachment discriminator for old libraries.
+        # The original extension and parsed format determine how it is read.
         if not hmac.compare_digest(source_requirements.fingerprint, request.fingerprint.lower()):
             raise ValueError(
-                "Requirements CSV changed after review; review it again before attaching"
+                "Requirements document changed after review; review it again before attaching"
             )
         attachment_id = uuid4().hex
         attachment_root = self.server.library.owned_dir(chat_id, "attachments")
         attachment_root.mkdir(parents=True, exist_ok=True)
-        destination = (attachment_root / f"{attachment_id}.csv").resolve()
+        destination = (attachment_root / f"{attachment_id}{source.suffix.lower()}").resolve()
         if attachment_root.resolve() not in destination.parents:
             raise ValueError("Attachment target is outside the DNA chat store")
-        body = source.read_bytes()
+        with source.open("rb") as original:
+            body = original.read(MAX_REQUIREMENTS_BYTES + 1)
         if hashlib.sha256(body).hexdigest() != source_requirements.fingerprint:
-            raise ValueError("CSV changed during review")
+            raise ValueError("Document changed during review")
         with destination.open("xb") as stream:
             stream.write(body)
         try:
@@ -938,7 +966,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self.server.library.add_message(
                 chat_id,
                 "user",
-                f"Attached requirements CSV: {source.name}",
+                f"Attached requirements document: {source.name}",
                 attachment_id,
             )
         except Exception:
@@ -991,10 +1019,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             _require_local(attachment)
             if (
                 not attachment.is_absolute()
-                or attachment.suffix.lower() != ".csv"
+                or attachment.suffix.lower() not in FORMATS
                 or not attachment.is_file()
             ):
-                raise ValueError("Only an existing local requirements CSV can be attached")
+                raise ValueError("Only an existing local requirements document can be attached")
         message = self.server.library.add_message(
             chat_id, "user", request.content, request.attachment
         )
@@ -1043,7 +1071,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if (
             path.parent != directory
             or path.resolve(strict=True) != path
-            or path.suffix != (".pdf" if pdf else ".csv")
+            or path.suffix not in ({".pdf"} if pdf else FORMATS)
             or hashlib.sha256(path.read_bytes()).hexdigest() != attachment["sha256"]
         ):
             raise ValueError("Refusing to delete an unverified file")
@@ -1083,8 +1111,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 if request.kind == "application"
                 else filedialog.askopenfilename(
                     parent=root,
-                    title="Select requirements CSV",
-                    filetypes=(("CSV files", "*.csv"), ("All files", "*.*")),
+                    title="Select requirements document",
+                    filetypes=(
+                        ("Requirements", "*.csv *.pdf *.docx *.xlsx *.txt *.md *.markdown"),
+                    ),
                 )
             )
         finally:
@@ -1093,25 +1123,70 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _preview_requirements(self, payload: dict[str, Any]) -> None:
         request = DashboardRequirementsPreviewRequest.model_validate(payload)
-        if request.path.resolve(strict=True).suffix.lower() != ".csv":
-            raise ValueError("Expected a CSV file")
-        requirements = load_requirements(request.path)
+        typed = request.prompt if request.path is None else None
+        document = extract(request.path, typed)
+        requirements = document.rows
         if requirements.diagnostics:
-            raise ValueError("Resolve conflicting CSV columns before approval")
+            raise ValueError("Resolve conflicting input columns before approval")
         facts: dict[str, Any] = {}
         if request.project_id:
             root = Path(self.server.library.project(request.project_id)["source_path"])
             _check_project_root(root, self.server.library.data_root)
             facts = desktop.capabilities(root)
-        if load_requirements(request.path).fingerprint != requirements.fingerprint:
-            raise ValueError("CSV changed during analysis. Review again.")
+        if fingerprint(request.path, typed) != requirements.fingerprint:
+            raise ValueError("Document changed during analysis. Review again.")
         adapter = desktop.ADAPTERS.get(facts.get("classification", ""))
         blockers = facts.get("blockers", [])
+        items = list(requirements.requirements)
+        review_id = None
+        review = None
+        if request.project_id and facts.get("supported"):
+            if not self.server.planning_lock.acquire(blocking=False):
+                raise ValueError("Another review is being prepared")
+            try:
+                status = self.server.model_status() if request.use_ai else {}
+                review = propose(
+                    requirements,
+                    facts,
+                    self.server.settings,
+                    status.get("state") == "ready" and status.get("inference_verified") is True,
+                    request.prompt,
+                )
+            finally:
+                self.server.planning_lock.release()
+            if (
+                source_digest(root) != review.source
+                or fingerprint(request.path, typed) != review.oracle
+            ):
+                raise ValueError("Inputs changed during planning. Review again.")
+            items = list(resolve(review, requirements, facts).values())
+            review_id = uuid4().hex
+            with self.server._run_lock:
+                now = time.monotonic()
+                cache = self.server.reviews
+                for key in list(cache):
+                    if cache[key][0] <= now:
+                        del cache[key]
+                if len(cache) >= 32:
+                    cache.pop(next(iter(cache)))
+                cache[review_id] = (now + 900, request.project_id, review)
+
+        def limitation(item: Any) -> str | None:
+            return (
+                review.blocked.get(item.requirement_id) if review else None
+            ) or desktop.unsupported(item, adapter)
+
         self._json(
             HTTPStatus.OK,
             {
-                "path": str(requirements.source),
+                "path": str(requirements.source) if requirements.source else None,
+                "format": document.kind,
+                "extracted": document.extracted,
+                "warnings": document.warnings,
                 "analysis": facts,
+                "review_id": review_id,
+                "model_calls": review.calls if review else 0,
+                "inference_ms": review.elapsed_ms if review else 0,
                 "fingerprint": requirements.fingerprint,
                 "count": len(requirements.requirements),
                 "diagnostics": list(requirements.diagnostics),
@@ -1119,20 +1194,26 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     {
                         "requirement_id": item.requirement_id,
                         "description": item.description,
+                        "origin": "Qwen proposal"
+                        if review and item.requirement_id in review.proposals
+                        else document.kind,
                         "expected": item.expected_behavior,
                         "assertions": [dict(assertion) for assertion in item.assertions],
-                        "status": item.status.value,
+                        "status": "UNRESOLVED"
+                        if not item.expected_behavior
+                        and not any(a.get("expected") is not None for a in item.assertions)
+                        else item.status.value,
                         "diagnostics": [
                             *item.diagnostics,
                             *blockers,
-                            *filter(None, [desktop.unsupported(item, adapter)]),
+                            *filter(None, [limitation(item)]),
                         ],
                         "instructions": list(item.instructions),
                         "adapter_status": "BLOCKED"
-                        if blockers or desktop.unsupported(item, adapter)
+                        if blockers or limitation(item)
                         else "Requires live UI",
                     }
-                    for item in requirements.requirements
+                    for item in items
                 ],
             },
         )
@@ -1145,16 +1226,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 {"error": "Confirm that you trust this local application before native execution"},
             )
             return
-        if data.requirements.suffix.lower() != ".csv":
-            raise ValueError("Requirements input must be a CSV file")
+        typed = data.prompt if data.requirements is None else None
         if data.requirements_fingerprint:
-            parsed = load_requirements(data.requirements)
+            parsed = load_oracle(data.requirements, typed)
             if parsed.diagnostics or not parsed.requirements:
-                raise ValueError("Provide an unambiguous, nonempty requirements CSV")
+                raise ValueError("Provide an unambiguous, nonempty requirements document")
             current = parsed.fingerprint
             if not hmac.compare_digest(current, data.requirements_fingerprint.lower()):
                 raise ValueError(
-                    "Requirements CSV changed after preview; review it again before running"
+                    "Requirements document changed after preview; review it again before running"
                 )
         if not (
             data.process_id
@@ -1164,7 +1244,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             and data.project_id
             and data.prompt.strip()
         ):
-            raise ValueError("Select a chat and PID, review and confirm the independent CSV")
+            raise ValueError("Select a chat and PID, review and confirm the independent oracle")
         library = self.server.library
         project = library.project(data.project_id)
         root = data.application.resolve(strict=True)
@@ -1174,9 +1254,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             or library.chat(data.chat_id)["project_id"] != data.project_id
         ):
             raise ValueError("Project and chat mismatch")
-        csv = data.requirements.resolve(strict=True)
-        if csv.suffix.lower() != ".csv":
-            raise ValueError("Expected a CSV file")
+        csv = data.requirements.resolve(strict=True) if data.requirements else None
         if data.attachment_id:
             attachment = library.attachment(data.attachment_id)
             if (
@@ -1185,7 +1263,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 or csv != self._owned_file(attachment)
             ):
                 raise ValueError("Attachment does not belong to this chat")
-        elif csv.is_relative_to(library.data_root):
+        elif csv and csv.is_relative_to(library.data_root):
             raise ValueError("Saved attachments require the owning chat")
         session = "dashboard_" + uuid4().hex
         capability = desktop.capabilities(root)
@@ -1196,8 +1274,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             or data.source_fingerprint != capability["source_fingerprint"]
         ):
             raise ValueError("INVALID: project changed or missing verification. Review again.")
-        if load_requirements(csv).fingerprint != data.requirements_fingerprint:
-            raise ValueError("INVALID: CSV changed during project analysis.")
+        if fingerprint(csv, typed) != data.requirements_fingerprint:
+            raise ValueError("INVALID: Document changed during project analysis.")
         now = datetime.now(UTC).isoformat()
         record = {
             "session_id": session,
@@ -1217,9 +1295,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             },
             "events": [
                 {
-                    "stage": "Validate",
+                    "stage": "preflight",
                     "status": "started",
-                    "message": "Checking application and CSV",
+                    "message": "Starting local MCP and verifying inputs",
                 }
             ],
         }
@@ -1227,12 +1305,33 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             if self.server._live:
                 self._json(HTTPStatus.CONFLICT, {"error": "A desktop operation is already active"})
                 return
+            if data.review_id:
+                entry = self.server.reviews.get(data.review_id)
+                if not entry or entry[0] <= time.monotonic() or entry[1] != data.project_id:
+                    raise ValueError(
+                        "Proposal expired or belongs to another project. Review again."
+                    )
+                approval = entry[2]
+            else:
+                raise ValueError("Preview and confirm the requirements before running.")
+            resolve(approval, parsed, capability)
+            batch = DesktopBatch(
+                review=approval,
+                typed=typed,
+                pid=data.process_id,
+                session=session,
+                trusted=data.trusted_application,
+                confirmed=data.oracle_confirmed,
+                selected=record["selected_ids"],
+            )
+            if data.review_id:
+                del self.server.reviews[data.review_id]
             library.record_run(
                 session_id=session,
                 project_id=data.project_id,
                 chat_id=data.chat_id,
                 prompt=data.prompt,
-                requirements_path=Path(csv.name),
+                requirements_path=csv.name if csv else "Chat",
                 created_at=now,
             )
             library.add_message(data.chat_id, "user", data.prompt, data.attachment_id)
@@ -1242,13 +1341,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 record.copy(),
                 root,
                 csv,
-                data.requirements_fingerprint.lower(),
-                data.process_id,
+                batch,
             )
         self._json(HTTPStatus.ACCEPTED, record)
 
     def _execute_run(
-        self, record: dict[str, Any], root: Path, csv: Path, reviewed: str, pid: int
+        self, record: dict[str, Any], root: Path, csv: Path | None, batch: DesktopBatch
     ) -> None:
         session = record["session_id"]
 
@@ -1258,26 +1356,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         try:
             try:
-                result = desktop.execute(record, root, csv, reviewed, pid, publish)
-                result["events"] = [
-                    {"stage": "Validate", "status": "completed", "message": "Reviewed CSV loaded"},
-                    *result["events"],
-                ]
-                if result["status"] in {"PASS", "FAIL"} and not result.get("diagnostics"):
-                    result["events"].append(
-                        {
-                            "stage": "Execute",
-                            "status": "completed",
-                            "message": "Comparison finished",
-                        }
-                    )
-            except desktop.InvalidInput:
-                result = {
-                    **record,
-                    "status": "INVALID",
-                    "events": [],
-                    "diagnostics": ["Input integrity failed before dispatch. Repeat review."],
-                }
+                result = asyncio.run(
+                    workflow.run(self.server.settings, record, root, csv, batch, publish)
+                )
             except Exception as exc:
                 result = {
                     **record,

@@ -11,12 +11,13 @@
   let pollHandle = null;
   let submitting = false;
   let inspection = null;
+  let reviewId = null;
   let sourceFingerprint = "";
   let chatRequest = 0;
   let elapsedHandle = null;
   let modalResolve = null;
   let modalHasInput = false;
-  const stageNames = ["Validate", "Execute", "Report"];
+  const stageNames = ["preflight", "inspect", "route_planning", "execute_batch", "finalize", "Report"];
 
   async function request(path, method = "GET", body) {
     const headers = {};
@@ -150,15 +151,22 @@
       ...(facts.build_systems || []), ...(facts.adapters || [])].join(" / "));
     const tally = element("div", "");
     tally.className = "inspection-tally";
-    for (const [label, count] of Object.entries(facts.counts)) element("span", count + " " + label, tally);
+    for (const [label, count] of Object.entries(facts.counts)) {
+      element("span", count + " " + (label === "pruned" ? "excluded directories" : label), tally);
+    }
     for (const [label, items] of [
       ["Entry points", facts.entry_points], ["Screens", facts.screens], ["Classes", facts.classes], ["Controls", facts.controls],
-      ["Observed patterns", facts.behavior], ["Dependencies", facts.dependencies],
+      ["Signals", facts.signals], ["Slots", facts.slots], ["Control IDs", facts.targets], ["Observed patterns", facts.behavior], ["Dependencies", facts.dependencies],
+      ["Possible flows", facts.flow_hints], ["Build risks", facts.build_risks],
       ["Resource hints", facts.resource_hints], ["Candidate actions", facts.actions],
     ]) {
       if (items?.length) element("div", label + " / " + items.join(", "));
     }
     element("p", "Purpose estimate from static patterns / " + facts.purpose + ". No model inference.");
+    for (const policy of facts.build_capabilities || []) {
+      element("div", policy.build_system + " shadow build / " + policy.shadow_build + " / " + policy.reason + " " + policy.kit);
+    }
+    if (facts.confidence) element("div", facts.confidence);
     const details = element("details", "");
     element("summary", "File evidence and exclusions", details);
     for (const item of facts.evidence) element("div", item.file + " / " + item.kind + " / " + item.value, details);
@@ -254,6 +262,7 @@
     $("#process-id").value = "";
     $("#process-id").disabled = false;
     $("#runtime-note").textContent = "";
+    $("#use-ai").checked = false;
     $("#keep-csv").checked = false;
     clearRun();
     const sequence = ++chatRequest;
@@ -281,7 +290,7 @@
     const messages = selectedChat.messages || [];
     const root = $("#conversation");
     root.replaceChildren();
-    if (!messages.length) root.innerHTML = '<div class="empty-chat"><img src="/static/dna-logo.svg" alt=""><b>What should DNA test?</b><span>Attach this project’s requirements CSV to begin.</span></div>';
+    if (!messages.length) root.innerHTML = '<div class="empty-chat"><img src="/static/dna-logo.svg" alt=""><b>What should DNA test?</b><span>Type one requirement per line or attach a document. For an exact check, use click actionID =&gt; outputID = expected text.</span></div>';
     for (const message of messages) {
       const article = document.createElement("div");
       article.className = `message ${message.role === "user" ? "user" : "assistant"}`;
@@ -296,6 +305,18 @@
           : `/api/chats/${encodeURIComponent(chatId)}/attachments/${encodeURIComponent(detail.attachment_id)}`;
         link.download = detail.original_name;
         article.append(link);
+        if (detail.kind === "requirements_csv") {
+          const use = document.createElement("button");
+          use.type = "button";
+          use.className = "quiet-button";
+          use.textContent = "Review saved file";
+          use.addEventListener("click", safeAction(async () => {
+            if (chatId !== selectedChat?.chat_id) return;
+            setAttachment(detail.stored_path, detail.attachment_id);
+            await reviewCurrentAttachment(detail.original_name);
+          }));
+          article.append(use);
+        }
       } else if (message.attachment) {
         const label = document.createElement("div");
         label.className = "message-attachment legacy-attachment";
@@ -314,9 +335,7 @@
       if (sequence !== chatRequest || owner !== selectedProject?.project_id) return;
       $("#capabilities").textContent = "Analysis unavailable. " + error.message;
     }
-    const latestCsv = (selectedChat.attachments || []).filter((item) => item.kind === "requirements_csv").at(-1);
-    if (latestCsv) setAttachment(latestCsv.stored_path, latestCsv.attachment_id, "");
-    else setAttachment("");
+    setAttachment("");
     if (chatRuns.length) await selectRun(chatRuns.at(-1).session_id);
     else clearRun();
   }
@@ -342,7 +361,7 @@
       ...(run.diagnostics || []),
       run.elapsed_seconds != null ? run.elapsed_seconds + "s" : "",
       integrity.source_before ? (integrity.source_before === integrity.source_after ? "Source unchanged" : "Source check failed") : "",
-      integrity.oracle_before ? (integrity.oracle_before === integrity.oracle_after ? "CSV unchanged" : "CSV check failed") : "",
+      integrity.oracle_before ? (integrity.oracle_before === integrity.oracle_after ? "Oracle unchanged" : "Oracle check failed") : "",
     ].filter(Boolean).join(" | ");
     if (details.textContent) card.append(details);
     const rows = run.requirement_results || [];
@@ -373,8 +392,10 @@
     $("#chat").classList.toggle("no-project", !selectedProject || !selectedChat);
     $("#process-id").disabled = !enabled;
     $("#find-process").disabled = !enabled;
+    $("#use-ai").disabled = !enabled;
     $("#keep-csv").disabled = !enabled;
     $("#prompt").disabled = !enabled;
+    $("#review-chat").disabled = !enabled;
     $("#attach-requirements").disabled = !enabled;
     $("#oracle-confirm").disabled = !enabled;
     $("#trust-application").disabled = !enabled;
@@ -382,18 +403,19 @@
   }
 
   function updateSendButton() {
-    const canRun = !submitting && inspection?.supported && sourceFingerprint && selectedProject && selectedChat && requirementsFile && requirementsFingerprint && ($("#process-id").valueAsNumber > 0 && $("#process-id").validity.valid) && $("#prompt").value.trim() && $("#oracle-confirm").checked && $("#trust-application").checked && !pollHandle;
+    const canRun = !submitting && inspection?.supported && sourceFingerprint && selectedProject && selectedChat && reviewId && requirementsFingerprint && ($("#process-id").valueAsNumber > 0 && $("#process-id").validity.valid) && $("#prompt").value.trim() && $("#oracle-confirm").checked && $("#trust-application").checked && !pollHandle;
     $("#send-run").disabled = !canRun;
   }
 
   function setAttachment(path, attachmentId = "", fingerprint = "") {
+    reviewId = null;
     sourceFingerprint = fingerprint ? inspection?.source_fingerprint : "";
     $("#trust-application").checked = false;
     requirementsFile = path || "";
     requirementsAttachmentId = path ? attachmentId : "";
-    requirementsFingerprint = path ? fingerprint : "";
-    $("#chat-attachment").classList.toggle("hidden", !path);
-    $("#attachment-name").textContent = path ? path.split(/[\\/]/).at(-1) : "";
+    requirementsFingerprint = fingerprint;
+    $("#chat-attachment").classList.toggle("hidden", !path && !fingerprint);
+    $("#attachment-name").textContent = path ? path.split(/[\\/]/).at(-1) : fingerprint ? "Reviewed chat" : "";
     $("#review-attachment").classList.toggle("hidden", !path);
     $("#oracle-confirm").checked = false;
     updateSendButton();
@@ -419,19 +441,38 @@
     setAttachment("");
   }
 
+  async function previewCsv(path) {
+    const owner = selectedChat.chat_id;
+    const status = $("#stage-label");
+    const previous = status.textContent;
+    const message = $("#use-ai").checked ? "Checking document and requesting eligible local proposals..." : "Checking document and project...";
+    status.textContent = message;
+    try {
+      return await api("/api/requirements/preview", "POST", {
+        path, project_id: selectedProject.project_id,
+        use_ai: $("#use-ai").checked, prompt: $("#prompt").value.trim(),
+      });
+    } finally {
+      if (selectedChat?.chat_id === owner && status.textContent === message) status.textContent = previous;
+    }
+  }
+
   async function attachRequirements() {
     if (!selectedProject || !selectedChat) return;
     const owner = selectedChat.chat_id;
     const retain = $("#keep-csv").checked;
+    $("#keep-csv").checked = false;
     const result = await api("/api/pick", "POST", { kind: "requirements" });
     if (!result.path) return;
-    const preview = await api("/api/requirements/preview", "POST", { path: result.path, project_id:selectedProject.project_id });
+    setAttachment("");
+    const preview = await previewCsv(result.path);
     if (selectedChat?.chat_id !== owner) return;
     renderInspection(preview.analysis);
     const approved = await reviewRequirements(preview, result.path);
     if (!approved || owner !== selectedChat?.chat_id) return;
     if (!retain) {
       setAttachment(result.path, "", preview.fingerprint);
+      reviewId = preview.review_id || null;
       $("#oracle-confirm").checked = true;
       updateSendButton();
       return;
@@ -445,25 +486,44 @@
     const prompt = $("#prompt").value;
     await selectChat(owner);
     if (owner !== selectedChat?.chat_id || inspection?.source_fingerprint !== preview.analysis.source_fingerprint) {
-      showChatError("Project changed. Review the saved CSV again.");
+      showChatError("Project changed. Review the saved document again.");
       return;
     }
     $("#prompt").value = prompt;
     setAttachment(saved.stored_path, saved.attachment.attachment_id, saved.fingerprint);
+    reviewId = preview.review_id || null;
     $("#oracle-confirm").checked = true;
     updateSendButton();
   }
 
-  async function reviewCurrentAttachment() {
+  async function reviewTyped() {
+    const owner = selectedChat?.chat_id;
+    const text = $("#prompt").value.trim();
+    if (!owner || !text) return showChatError("Enter one requirement per line first.");
+    setAttachment("");
+    const preview = await previewCsv(null);
+    if (owner !== selectedChat?.chat_id || text !== $("#prompt").value.trim()) return;
+    renderInspection(preview.analysis);
+    if (await reviewRequirements(preview, "Chat") && owner === selectedChat?.chat_id && text === $("#prompt").value.trim()) {
+      setAttachment("", "", preview.fingerprint);
+      reviewId = preview.review_id;
+      $("#oracle-confirm").checked = true;
+      updateSendButton();
+    }
+  }
+
+  async function reviewCurrentAttachment(name) {
     if (!requirementsFile) return;
     const owner = selectedChat?.chat_id;
     const current = requirementsFile;
-    const preview = await api("/api/requirements/preview", "POST", { path: current, project_id:selectedProject.project_id });
-    if (await reviewRequirements(preview, current) && owner === selectedChat?.chat_id && current === requirementsFile) {
+    const preview = await previewCsv(current);
+    if (owner !== selectedChat?.chat_id || current !== requirementsFile) return;
+    if (await reviewRequirements(preview, typeof name === "string" ? name : current) && owner === selectedChat?.chat_id && current === requirementsFile) {
       renderInspection(preview.analysis);
       sourceFingerprint = preview.analysis.source_fingerprint;
       $("#trust-application").checked = false;
       requirementsFingerprint = preview.fingerprint;
+      reviewId = preview.review_id || null;
       $("#oracle-confirm").checked = true;
       updateSendButton();
     }
@@ -472,13 +532,13 @@
   async function reviewRequirements(preview, path) {
     const rows = preview.requirements.map((item) => {
       const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value !== undefined);
-      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Action: ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
-    const issueText = preview.diagnostics.length ? `\nCSV diagnostics: ${preview.diagnostics.join("; ")}` : "";
+    const issueText = preview.diagnostics.length ? `\ndocument diagnostics: ${preview.diagnostics.join("; ")}` : "";
     return reviewOracle(
-      `Review ${preview.count} parsed requirement(s) from ${path}. The CSV remains the expected-value oracle.`,
-      `${rows.join("\n\n")}${extra}${issueText}`,
+      `Review ${preview.count} parsed requirement(s) from ${path} (${preview.format}). Confirm only explicit expectations. Local planning attempts: ${preview.model_calls || 0} (${preview.inference_ms || 0} ms).`,
+      `${rows.join("\n\n")}${extra}${issueText}\n\n${(preview.warnings || []).join("\n")}\nExtracted input\n${preview.extracted || ""}`,
     );
   }
 
@@ -487,9 +547,9 @@
     $("#modal-message").textContent = message;
     $("#modal-input").classList.add("hidden");
     modalHasInput = false;
-    $("#modal-preview").textContent = preview || "The CSV contains no requirement rows.";
+    $("#modal-preview").textContent = preview || "The document contains no requirement rows.";
     $("#modal-preview").classList.remove("hidden");
-    $("#modal-confirm").textContent = "Confirm CSV oracle";
+    $("#modal-confirm").textContent = "Confirm reviewed oracle";
     $("#modal-layer").classList.remove("hidden");
     return new Promise((resolve) => { modalResolve = resolve; });
   }
@@ -547,7 +607,7 @@
   async function deleteChat(chatId) {
     const chat = selectedProject?.chats.find((item) => item.chat_id === chatId);
     if (!chat) return;
-    const ok = await confirmDialog("Delete chat and saved data?", `Delete “${chat.title}”, its messages, linked run records and artifacts, saved PDF reports, and DNA-owned CSV copies? Original project and CSV files stay untouched.`);
+    const ok = await confirmDialog("Delete chat and saved data?", `Delete “${chat.title}”, its messages, linked run records and artifacts, saved PDF reports, and DNA-owned document copies? Original project and document files stay untouched.`);
     if (!ok) return;
     await api(`/api/chats/${chatId}`, "DELETE", { confirm: true });
     selectedChat = null;
@@ -565,21 +625,22 @@
 
   async function startRun() {
     showChatError("");
-    if (submitting || $("#send-run").disabled || !selectedProject || !selectedChat || !requirementsFile) return;
+    if (submitting || $("#send-run").disabled || !selectedProject || !selectedChat || !reviewId) return;
     const runChat = selectedChat.chat_id;
     const prompt = $("#prompt").value.trim();
-    const scope = prompt.startsWith("/") ? prompt : "All reviewed CSV rows";
+    const scope = prompt.startsWith("/") ? prompt : "All reviewed requirements";
     const message = [selectedProject.source_path, "PID " + $("#process-id").value, scope,
-      "The CSV defines actions and expected results. Only /only can limit the scope."].join("\n");
+      "Run only the reviewed actions. Expectations come from the reviewed requirements. Use /only to narrow the scope."].join("\n");
     if (!await confirmDialog("Confirm test scope", message) || runChat !== selectedChat?.chat_id || $("#send-run").disabled) return;
     submitting = true;
     updateSendButton();
     try {
       const started = await api("/api/runs", "POST", {
         application: selectedProject.source_path,
-        requirements: requirementsFile,
+        requirements: requirementsFile || null,
         prompt,
         trusted_application: $("#trust-application").checked,
+        review_id: reviewId,
         requirements_fingerprint: requirementsFingerprint,
         source_fingerprint:sourceFingerprint,
         attachment_id: requirementsAttachmentId || null,
@@ -599,6 +660,7 @@
       await selectRun(started.session_id, { scroll: true });
     } catch (error) {
       $("#trust-application").checked = false;
+      if (!error.status) setAttachment("");
       showChatError(error.status ? error.message : "Outcome unknown. Check history before taking further action.");
     } finally {
       submitting = false;
@@ -871,7 +933,11 @@
     $("#review-attachment").addEventListener("click", safeAction(reviewCurrentAttachment));
     $("#remove-attachment").addEventListener("click", () => setAttachment(""));
     $("#send-run").addEventListener("click", safeAction(startRun));
-    $("#prompt").addEventListener("input", updateSendButton);
+    $("#review-chat").addEventListener("click", safeAction(reviewTyped));
+    $("#prompt").addEventListener("input", () => {
+      if (!requirementsFile && requirementsFingerprint) setAttachment("");
+      updateSendButton();
+    });
     $("#oracle-confirm").addEventListener("change", updateSendButton);
     $("#find-process").addEventListener("click", safeAction(async () => {
       if (!selectedProject || !selectedChat) return;

@@ -95,7 +95,7 @@ QUICK = re.compile(
     r"\b(?:QQmlApplicationEngine|QQuickView|QQuickWindow|QQuickItem|QtQuick|QQuickWidget)\b"
 )
 IDENT = r"[A-Za-z_][A-Za-z_0-9]{0,100}"
-VERSION = re.compile(r"\bQt([56])(?:\b|::|Core|Widgets|Quick|Gui)", re.I)
+VERSION = re.compile(r"\bQt([0-9]+)(?:\b|::|Core|Widgets|Quick|Gui)", re.I)
 
 
 @dataclass
@@ -210,6 +210,8 @@ class Findings:
     facts: dict[str, set[str]] = field(default_factory=dict)
     evidence: list[dict[str, str]] = field(default_factory=list)
     resources: set[str] = field(default_factory=set)
+    targets: dict[str, str] = field(default_factory=dict)
+    truncated: bool = False
     widgets: bool = False
     quick: bool = False
 
@@ -220,6 +222,15 @@ class Findings:
         bucket.add(value)
         if len(bucket) <= 8:
             self.evidence.append({"kind": kind, "value": value, "file": path})
+
+    def control(self, name: str, kind: str, path: str) -> None:
+        if not re.fullmatch(IDENT, name) or SENSITIVE.search(name):
+            return
+        if len(self.targets) >= 256 and name not in self.targets:
+            self.truncated = True
+            return
+        self.targets[name] = "ambiguous" if name in self.targets else kind
+        self.add("targets", name, path)
 
     def inspect(self, path: str, data: bytes) -> None:
         if b"\0" in data:
@@ -240,6 +251,7 @@ class Findings:
                     kind = node.get("class", "")
                     if re.fullmatch(IDENT, kind):
                         self.add("controls", kind, path)
+                        self.control(node.get("name", ""), kind, path)
                 if xml.find(".//connection") is not None:
                     self.add("behavior", "Designer signal connections", path)
             else:
@@ -254,12 +266,26 @@ class Findings:
             self.add("build_systems", "Qbs", path)
         if suffix == ".qml":
             self.add("screens", Path(path).stem, path)
+            for declaration in re.finditer(r"\b([A-Z]\w{0,80})\s*\{([^{}]{0,3000})", text):
+                names = re.findall(
+                    r'\b(?:objectName|Accessible\.id)\s*:\s*"(' + IDENT + r')"', declaration[2]
+                )
+                for name in set(names):
+                    self.control(name, declaration[1], path)
+        section = ""
         for line in text.splitlines():
             if len(line) > 8192:
+                self.truncated = True
                 continue
             line = line.strip()
             if build:
                 line = line.split("#", 1)[0]
+                if re.search(
+                    r"\b(?:add_custom_command|add_custom_target|execute_process|file\s*\(|system\s*\(|QMAKE_(?:PRE|POST)_LINK|QMAKE_EXTRA_COMPILERS)",
+                    line,
+                    re.I,
+                ):
+                    self.add("build_risks", "Possible file-writing or custom command", path)
                 for major in VERSION.findall(line):
                     self.add("qt_majors", major, path)
                 for dep in re.findall(
@@ -279,6 +305,17 @@ class Findings:
             if not line or line.startswith(("//", "/*", "*")):
                 continue
             line = line.split("//", 1)[0]
+            if re.search(r"\b(?:signals|Q_SIGNALS)\s*:", line):
+                section = "signals"
+            elif re.search(r"\b(?:slots|Q_SLOTS)\s*:", line):
+                section = "slots"
+            elif re.match(r"(?:public|private|protected)\s*:|^};", line):
+                section = ""
+            if section:
+                for symbol in re.findall(r"\bvoid\s+(" + IDENT + r")\s*\(", line):
+                    self.add(section, symbol, path)
+            if re.search(r"\b(?:emit|Q_EMIT)\s+", line):
+                self.add("behavior", "Signal emission", path)
             self.resources.update(resource_hints(line))
             if QUICK.search(line):
                 self.quick = True
@@ -361,8 +398,25 @@ def inspect_project(project: Path) -> dict[str, Any]:
     return {
         **detected,
         "classification": family,
+        "selectors": facts.targets,
+        "confidence": "Static indicators only"
+        if family in {"Qt Quick", "Qt Widgets"}
+        else "Insufficient or conflicting evidence",
+        "flow_hints": (
+            ["User interaction may update visible state"]
+            if "UI state update" in detected.get("behavior", [])
+            and {
+                "Signal connection",
+                "Auto-connect slot",
+                "Designer signal connections",
+            }.intersection(detected.get("behavior", []))
+            else []
+        ),
         "source_fingerprint": before,
-        "complete": files.complete and final.complete and bool(files.hashes),
+        "complete": files.complete
+        and final.complete
+        and bool(files.hashes)
+        and not facts.truncated,
         "counts": {
             kind: files.counts[kind]
             for kind in ["analyzed", "skipped", "unsupported", "unreadable", "pruned"]
@@ -373,6 +427,11 @@ def inspect_project(project: Path) -> dict[str, Any]:
         "purpose": purpose,
         "uncertainty": [
             *detected.get("uncertainty", []),
+            *(
+                ["Control or line length limit reached. Inspection is partial."]
+                if facts.truncated
+                else []
+            ),
             "Business purpose, active build branches and runtime controls are unverified.",
         ],
     }

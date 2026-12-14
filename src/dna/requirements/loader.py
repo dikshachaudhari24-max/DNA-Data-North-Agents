@@ -52,7 +52,7 @@ CANONICAL = {
 
 @dataclass(frozen=True)
 class RequirementSet:
-    source: Path
+    source: Path | None
     fingerprint: str
     requirements: tuple[Requirement, ...]
     diagnostics: tuple[str, ...]
@@ -60,7 +60,7 @@ class RequirementSet:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "source": str(self.source),
+            "source": str(self.source) if self.source else None,
             "fingerprint": self.fingerprint,
             "requirements": [item.model_dump(mode="json") for item in self.requirements],
             "diagnostics": list(self.diagnostics),
@@ -76,16 +76,32 @@ def load_requirements(
 ) -> RequirementSet:
     """Load CSV as UTF-8/BOM, preserving raw cell strings and source fingerprint."""
     source = path.resolve(strict=True)
-    data = source.read_bytes()
+    with source.open("rb") as stream:
+        data = stream.read(max_bytes + 1)
+    return parse_rows(data, source, column_mapping=column_mapping, max_bytes=max_bytes)
+
+
+def parse_rows(
+    data: bytes,
+    source: Path | None,
+    *,
+    column_mapping: dict[str, str] | None = None,
+    max_bytes: int = MAX_REQUIREMENTS_BYTES,
+    desktop: bool = False,
+) -> RequirementSet:
     if len(data) > max_bytes:
         raise ValueError(f"Requirements CSV exceeds the {max_bytes} byte limit")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError("Requirements CSV must be UTF-8 encoded") from exc
-    reader = csv.DictReader(io.StringIO(text, newline=""))
+    reader = csv.DictReader(io.StringIO(text, newline=""), strict=desktop)
     if not reader.fieldnames:
         raise ValueError("Requirements CSV is empty or has no header")
+    if desktop and (
+        len(reader.fieldnames) > 40 or len(set(reader.fieldnames)) != len(reader.fieldnames)
+    ):
+        raise ValueError("Expected up to 40 distinct column names")
     mapping: dict[str, str] = {}
     diagnostics: list[str] = []
     for original in reader.fieldnames:
@@ -105,6 +121,8 @@ def load_requirements(
     seen: set[str] = set()
     rows: list[tuple[int, dict[str, str]]] = []
     for row_num, raw_row in enumerate(reader, 2):
+        if desktop and (row_num > 501 or None in raw_row or None in raw_row.values()):
+            raise ValueError("Check column counts and the 500 requirement limit")
         raw = {str(key): (value or "") for key, value in raw_row.items() if key is not None}
         rows.append((row_num, raw))
     for row_num, raw in rows:
@@ -123,6 +141,11 @@ def load_requirements(
         seen.add(req_id)
         description = raw.get(mapping.get("description", ""), "")
         expected = value("expected") or None
+        if desktop and "expected" in mapping:
+            literal = raw.get(mapping["expected"], "")
+            if literal != literal.strip():
+                row_diags.append("Clarify leading or trailing whitespace in the expected value")
+                expected = literal
         instructions: tuple[dict[str, Any], ...] = ()
         assertions: tuple[dict[str, Any], ...] = ()
         test_cases: tuple[dict[str, Any], ...] = ()
@@ -207,7 +230,7 @@ def load_requirements(
             Requirement(
                 requirement_id=req_id,
                 description=description,
-                source_file=str(source),
+                source_file=str(source) if source else "Chat",
                 source_row=row_num,
                 phase=phase,
                 module=value("module") or "default",

@@ -24,7 +24,7 @@ async function exercise(handoff) {
       value:"", textContent:"", children:[], style:{removeProperty(){}}, dataset:{},
       classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),
         toggle:(x,v)=>v?classes.add(x):classes.delete(x)},
-      addEventListener(){},replaceChildren(){this.children=[];},append(...children){this.children.push(...children);},
+      events:{},addEventListener(name,fn){this.events[name]=fn;},replaceChildren(){this.children=[];},append(...children){this.children.push(...children);},
       prepend(){},before(){},after(){},querySelectorAll(){return [];},
     };
   }
@@ -68,9 +68,35 @@ async function exercise(handoff) {
   assert.ok(!calls.includes("/api/runs"));
   if (handoff) {
     assert.equal(nodes["#chat-title"].textContent,chat.title);
+    const prompt = "click refresh => status = updated";
+    const analysis = inputs.get("/api/projects/"+project.project_id+"/analysis");
+    inputs.set("/api/requirements/preview",{
+      analysis, review_id:id(), format:"Chat", extracted:prompt, fingerprint:id(),
+      diagnostics:[],count:1,requirements:[{requirement_id:"R1",status:"EXECUTABLE",
+        adapter_status:"Requires live UI",origin:"Chat",expected:"updated",instructions:[]}],
+    });
+    nodes["#prompt"].value=prompt;
+    const reviewing=nodes["#review-chat"].events.click();
+    await new Promise(setImmediate);
+    assert.ok(nodes["#modal-preview"].textContent.includes(prompt));
+    assert.ok(!calls.includes("/api/runs"));
+    nodes["#modal-confirm"].events.click();
+    await reviewing;
+    assert.equal(nodes["#oracle-confirm"].checked,true);
+    assert.equal(nodes["#send-run"].disabled,true);
+    nodes["#process-id"].valueAsNumber=123;
+    nodes["#process-id"].validity={valid:true};
+    nodes["#trust-application"].checked=true;
+    nodes["#trust-application"].events.change();
+    assert.equal(nodes["#send-run"].disabled,false);
+    nodes["#prompt"].value+=" changed";
+    nodes["#prompt"].events.input();
+    assert.equal(nodes["#send-run"].disabled,true);
+    assert.equal(nodes["#oracle-confirm"].checked,false);
+    assert.ok(!calls.includes("/api/runs"));
     assert.ok(nodes["#capabilities"].children.some(node=>node.textContent===project.source_path));
   } else {
     assert.ok(nodes["#conversation"].innerHTML.includes("Choose a local Qt project"));
   }
 }
-exercise(false).then(()=>exercise(true)).then(()=>console.log("Empty state and selected chat passed"));
+exercise(false).then(()=>exercise(true)).then(()=>console.log("Empty state, selected chat, typed review and invalidation passed"));

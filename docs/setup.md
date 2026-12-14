@@ -1,5 +1,8 @@
 # Windows setup
 
+> For DNA 0.4 desktop testing use the [dashboard guide](dashboard.md) and [Qt Creator installer](qtcreator.md). The older CLI, build and Test IR details below describe development workflows. Desktop runs never stage sources or invoke a build.
+
+
 Install 64-bit Python 3.12 and Git. For real Qt runs, install a compatible Qt 5 Widgets/Test kit, qmake, a matching MinGW compiler and `mingw32-make`. A visible interactive Windows desktop session is required for GUI tests; headless tests are marked skipped rather than passed. DNA never downloads or installs system tools. From the repository root run `powershell -ExecutionPolicy Bypass -File scripts/setup.ps1`, then activate `.venv\Scripts\Activate.ps1`.
 
 The checked-in `requirements-lock.txt` pins the resolved Windows development environment. `scripts/setup.ps1` installs those versions and then installs DNA in editable mode. Regenerate the lock when intentionally upgrading dependencies. Run `scripts/verify.ps1` for the complete quality gate.

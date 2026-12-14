@@ -1,5 +1,8 @@
 # Qt toolchain discovery and validation
 
+> For DNA 0.4 desktop testing use the [dashboard guide](dashboard.md) and [Qt Creator installer](qtcreator.md). The older CLI, build and Test IR details below describe development workflows. Desktop runs never stage sources or invoke a build.
+
+
 DNA currently supports Windows Qt 5 Widgets projects built with qmake and MinGW. Tool discovery is deterministic and bounded; normal `dna doctor`, build preflight, and test runs do not compile a smoke project.
 
 ## Discovery order

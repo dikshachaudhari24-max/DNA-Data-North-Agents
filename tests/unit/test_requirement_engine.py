@@ -340,10 +340,10 @@ def test_widget_resolution_is_exact_and_ambiguous_text_is_rejected() -> None:
 
 
 def test_unique_display_text_maps_to_ui_object_and_safe_ids_are_stable() -> None:
-    project = ROOT / "fixtures" / "qt_button_app_correct"
+    project = ROOT / "fixtures" / "qt_echo_correct"
     inventory = inspect_project(project)
     widgets = _widgets(project, inventory.files["ui"])
-    assert _resolve_target("Button 1", widgets) == "pushButton"
+    assert _resolve_target("Ready", widgets) == "preview"
     assert _safe_id("customer / profile") == "customer_profile"
 
 

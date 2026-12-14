@@ -43,17 +43,17 @@ from dna.validation.oracle import oracle_fingerprint
 
 ROOT = Path(__file__).parents[2]
 SUITES = ROOT / "tests" / "fixtures" / "native_suites"
-SAMPLE = ROOT / "tests" / "fixtures" / "qt_button_app_correct"
+SAMPLE = ROOT / "tests" / "fixtures" / "qt_echo_correct"
 XML_SAMPLES = ROOT / "tests" / "fixtures" / "qt_test_xml_samples"
 CALCULATOR = ROOT / "tests" / "fixtures" / "qt_calculator_app"
 CALCULATOR_PLAN = ROOT / "tests" / "fixtures" / "test_plans" / "calculator_ir.json"
 
 
 def test_suite_registry_and_integrity() -> None:
-    assert list_suites(SUITES) == ["calculator", "two_button"]
-    suite = load_suite("two_button", SUITES)
-    assert suite.manifest.test_cases[1].expected == "20"
-    assert len(suite.fingerprints["tst_buttonapp.cpp"]) == 64
+    assert list_suites(SUITES) == ["calculator", "echo"]
+    suite = load_suite("echo", SUITES)
+    assert suite.manifest.test_cases[1].expected == "delta"
+    assert len(suite.fingerprints["tst_echo.cpp"]) == 64
 
 
 def test_absent_optional_native_suite_registry_is_empty(tmp_path: Path) -> None:
@@ -65,14 +65,14 @@ def test_qt_xml_limit_is_enforced_by_adapter(tmp_path: Path) -> None:
     adapter = QtTestAdapter(settings)
     xml = tmp_path / "large.xml"
     xml.write_text("<TestCase />", encoding="utf-8")
-    suite = load_suite("two_button", SUITES).manifest
+    suite = load_suite("echo", SUITES).manifest
     with pytest.raises(ProjectInspectionError, match="configured limit"):
         adapter.parse(xml, suite, "", "")
 
 
 def test_suite_loader_rejects_traversal_and_unknown_suite() -> None:
     with pytest.raises(SuiteLoadError):
-        load_suite("../two_button", SUITES)
+        load_suite("../echo", SUITES)
     with pytest.raises(SuiteLoadError):
         load_suite("not-registered", SUITES)
 
@@ -80,11 +80,11 @@ def test_suite_loader_rejects_traversal_and_unknown_suite() -> None:
 def test_suite_loader_rejects_duplicate_id_and_missing_assertion(tmp_path: Path) -> None:
     source = tmp_path / "registry" / "broken"
     source.mkdir(parents=True)
-    manifest = json.loads((SUITES / "two_button" / "suite.json").read_text(encoding="utf-8"))
+    manifest = json.loads((SUITES / "echo" / "suite.json").read_text(encoding="utf-8"))
     manifest["suite_id"] = "broken"
     manifest["test_cases"][1]["test_id"] = manifest["test_cases"][0]["test_id"]
     (source / "suite.json").write_text(json.dumps(manifest), encoding="utf-8")
-    shutil.copy2(SUITES / "two_button" / "tst_buttonapp.cpp", source / "tst_buttonapp.cpp")
+    shutil.copy2(SUITES / "echo" / "tst_echo.cpp", source / "tst_echo.cpp")
     with pytest.raises(SuiteLoadError, match="duplicate"):
         load_suite("broken", tmp_path / "registry")
     manifest["test_cases"][1]["test_id"] = "TC002"
@@ -98,40 +98,40 @@ def test_suite_loader_rejects_unsupported_source_and_missing_function(tmp_path: 
     registry = tmp_path / "registry"
     suite_root = registry / "broken"
     suite_root.mkdir(parents=True)
-    manifest = json.loads((SUITES / "two_button" / "suite.json").read_text(encoding="utf-8"))
+    manifest = json.loads((SUITES / "echo" / "suite.json").read_text(encoding="utf-8"))
     manifest["suite_id"] = "broken"
-    manifest["test_source"] = "tst_buttonapp.txt"
+    manifest["test_source"] = "tst_echo.txt"
     (suite_root / "suite.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(SuiteLoadError, match="C\\+\\+ .cpp"):
         load_suite("broken", registry)
 
-    manifest["test_source"] = "tst_buttonapp.cpp"
+    manifest["test_source"] = "tst_echo.cpp"
     manifest["test_cases"][0]["function"] = "missingFunction"
     (suite_root / "suite.json").write_text(json.dumps(manifest), encoding="utf-8")
-    shutil.copy2(SUITES / "two_button" / "tst_buttonapp.cpp", suite_root / "tst_buttonapp.cpp")
+    shutil.copy2(SUITES / "echo" / "tst_echo.cpp", suite_root / "tst_echo.cpp")
     with pytest.raises(SuiteLoadError, match="undefined test functions"):
         load_suite("broken", registry)
 
 
 def test_qt_xml_parser_pass_fail_lifecycle_and_observations() -> None:
-    suite = load_suite("two_button", SUITES).manifest
+    suite = load_suite("echo", SUITES).manifest
     passed = parse_qt_xml(XML_SAMPLES / "pass_qt515.xml", suite)
     assert passed.completed
     assert [item.status for item in passed.functions] == [Outcome.PASS, Outcome.PASS]
-    assert [item.actual for item in passed.functions] == ["10", "20"]
+    assert [item.actual for item in passed.functions] == ["Ready", "delta"]
     failed = parse_qt_xml(XML_SAMPLES / "fail_qt515.xml", suite)
     assert [item.status for item in failed.functions] == [Outcome.PASS, Outcome.FAIL]
-    assert failed.functions[1].actual == "25"
+    assert failed.functions[1].actual == "DELTA"
     assert len(failed.functions) == 2  # init/cleanup lifecycle entries are excluded
 
 
 def test_qt_xml_parser_recovers_complete_records_from_crash(tmp_path: Path) -> None:
-    suite = load_suite("two_button", SUITES).manifest
+    suite = load_suite("echo", SUITES).manifest
     path = tmp_path / "partial.xml"
     path.write_text(
-        '<TestCase name="TestButtonApp"><TestFunction name="initTestCase">'
-        '<Incident type="pass"/></TestFunction><TestFunction name="testButton1">'
-        '<Incident type="pass"/></TestFunction><TestFunction name="testButton2">',
+        '<TestCase name="TestEcho"><TestFunction name="initTestCase">'
+        '<Incident type="pass"/></TestFunction><TestFunction name="testInitial">'
+        '<Incident type="pass"/></TestFunction><TestFunction name="testEcho">',
         encoding="utf-8",
     )
     parsed = parse_qt_xml(path, suite)
@@ -141,7 +141,7 @@ def test_qt_xml_parser_recovers_complete_records_from_crash(tmp_path: Path) -> N
 
 
 def test_qt_xml_parser_rejects_empty_and_malformed(tmp_path: Path) -> None:
-    suite = load_suite("two_button", SUITES).manifest
+    suite = load_suite("echo", SUITES).manifest
     path = tmp_path / "bad.xml"
     path.write_text("<TestCase>", encoding="utf-8")
     with pytest.raises(UIParsingError, match="Unable to parse Qt Test XML"):
@@ -149,7 +149,7 @@ def test_qt_xml_parser_rejects_empty_and_malformed(tmp_path: Path) -> None:
 
 
 def test_result_validation_and_aggregation_are_reconciled() -> None:
-    suite = load_suite("two_button", SUITES).manifest
+    suite = load_suite("echo", SUITES).manifest
     parsed = parse_qt_xml(XML_SAMPLES / "fail_qt515.xml", suite)
     results, _ = validate_results(suite, parsed, "evidence.xml")
     summary = aggregate(results)
@@ -163,13 +163,13 @@ def test_result_validation_and_aggregation_are_reconciled() -> None:
 
 
 def test_missing_observation_is_inconclusive_not_pass(tmp_path: Path) -> None:
-    suite = load_suite("two_button", SUITES).manifest
+    suite = load_suite("echo", SUITES).manifest
     path = tmp_path / "pass_without_observation.xml"
     path.write_text(
-        '<TestCase name="TestButtonApp">'
+        '<TestCase name="TestEcho">'
         '<TestFunction name="initTestCase"><Incident type="pass"/></TestFunction>'
-        '<TestFunction name="testButton1"><Incident type="pass"/></TestFunction>'
-        '<TestFunction name="testButton2"><Incident type="pass"/></TestFunction>'
+        '<TestFunction name="testInitial"><Incident type="pass"/></TestFunction>'
+        '<TestFunction name="testEcho"><Incident type="pass"/></TestFunction>'
         '<TestFunction name="cleanupTestCase"><Incident type="pass"/></TestFunction>'
         "</TestCase>",
         encoding="utf-8",
@@ -201,36 +201,30 @@ def test_child_tool_environment_does_not_mutate_parent(monkeypatch: pytest.Monke
     assert __import__("os").environ["PATH"] == old_path
 
 
-def test_qt_adapter_prepares_standalone_project_and_excludes_entry_point(tmp_path: Path) -> None:
-    suite = load_suite("two_button", SUITES)
+def test_legacy_adapter_refuses_source_staging_even_when_called_directly(tmp_path: Path) -> None:
+    suite = load_suite("echo", SUITES)
     inventory = inspect_project(SAMPLE)
     workspace = tmp_path / "run_test"
     workspace.mkdir()
     adapter = QtTestAdapter(Settings())
     adapter.validate_compatibility(inventory, suite.manifest)
-    project_file = adapter.prepare(SAMPLE, inventory, suite, workspace)
-    generated = project_file.read_text(encoding="utf-8")
-    assert generated.startswith("QT += core gui testlib widgets")
-    assert "mainwindow.cpp" in generated
-    assert "main.cpp" not in generated
-    assert "tst_buttonapp.cpp" in generated
-    assert (workspace / "application_snapshot" / "mainwindow.ui").is_file()
+    with pytest.raises(ProjectInspectionError, match="source staging is disabled"):
+        adapter.prepare(SAMPLE, inventory, suite, workspace)
+    assert not list(workspace.iterdir())
 
 
 def test_qmake_settings_are_preserved_and_unsupported_libs_blocked(tmp_path: Path) -> None:
-    suite = load_suite("two_button", SUITES)
+    suite = load_suite("echo", SUITES)
     inventory = inspect_project(SAMPLE)
     options = read_safe_build_options(SAMPLE, inventory, suite)
     assert "widgets" in options.qt_modules
     assert options.cxx_standard == 17
     unsupported = tmp_path / "unsupported"
-    shutil.copytree(SAMPLE, unsupported)
-    pro = unsupported / "QTAutoTest.pro"
-    pro.write_text(pro.read_text(encoding="utf-8") + "\nLIBS += -lcustom\n", encoding="utf-8")
+    unsupported.mkdir()
+    (unsupported / "custom.pro").write_text("QT += widgets\nLIBS += -lcustom\n")
     unsupported_inventory = inspect_project(unsupported)
-    adapter = QtTestAdapter(Settings())
     with pytest.raises(PathValidationError, match="Unsupported qmake instruction"):
-        adapter.prepare(unsupported, unsupported_inventory, suite, tmp_path / "run")
+        read_safe_build_options(unsupported, unsupported_inventory, suite)
 
 
 class _FaultAdapter:
@@ -267,9 +261,9 @@ class _FaultAdapter:
         if self.mode == "timeout":
             raise CommandTimeoutError("controlled Qt test timeout")
         result_xml.write_text(
-            '<TestCase name="TestButtonApp"><TestFunction name="initTestCase">'
-            '<Incident type="pass"/></TestFunction><TestFunction name="testButton1">'
-            '<Incident type="pass"/></TestFunction><TestFunction name="testButton2">',
+            '<TestCase name="TestEcho"><TestFunction name="initTestCase">'
+            '<Incident type="pass"/></TestFunction><TestFunction name="testInitial">'
+            '<Incident type="pass"/></TestFunction><TestFunction name="testEcho">',
             encoding="utf-8",
         )
         return -1073741819, "", "controlled process crash", 0.1
@@ -288,7 +282,7 @@ def test_engine_never_fabricates_passes_for_timeout_or_crash(
     settings = Settings(workspace_dir=tmp_path / "workspaces", test_suite_dir=SUITES)
     registry = AdapterRegistry()
     registry.register(_FaultAdapter(mode))  # type: ignore[arg-type]
-    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "two_button")
+    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "echo")
     assert run.run_status == expected
     assert run.source_integrity == "verified"
     assert run.suite_integrity == "verified"
@@ -303,7 +297,7 @@ def test_json_report_roundtrip(tmp_path: Path) -> None:
     settings = Settings(workspace_dir=tmp_path / "workspaces", test_suite_dir=SUITES)
     registry = AdapterRegistry()
     registry.register(_FaultAdapter("timeout"))  # type: ignore[arg-type]
-    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "two_button")
+    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "echo")
     report = write_json_report(run, run.workspace)
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["summary"]["planned"] == 2
@@ -350,7 +344,7 @@ def test_test_ir_validation_oracle_and_dependency_cycles() -> None:
 def test_assertion_engine_uses_fixed_typed_oracle(expected, actual, operator, passed) -> None:
     spec = AssertionSpec(
         assertion_id="A1",
-        target=WidgetSelector(object_name="outputLabel"),
+        target=WidgetSelector(object_name="preview"),
         property=(
             "value"
             if isinstance(expected, (int, float)) or operator == AssertionOperator.RANGE
@@ -421,15 +415,15 @@ def test_cli_suite_list_inspect_and_report(tmp_path: Path, monkeypatch, capsys) 
     settings = Settings(workspace_dir=tmp_path / "workspaces", test_suite_dir=SUITES)
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     assert cli_main(["suites", "list"]) == 0
-    assert "two_button" in capsys.readouterr().out
-    assert cli_main(["suites", "inspect", "--suite", "two_button"]) == 0
+    assert "echo" in capsys.readouterr().out
+    assert cli_main(["suites", "inspect", "--suite", "echo"]) == 0
     assert "TC001" in capsys.readouterr().out
 
     registry = AdapterRegistry()
     registry.register(_FaultAdapter("timeout"))  # type: ignore[arg-type]
-    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "two_button")
+    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "echo")
     assert cli_main(["report", "--run-id", run.run_id]) == 0
-    assert '"suite_id": "two_button"' in capsys.readouterr().out
+    assert '"suite_id": "echo"' in capsys.readouterr().out
     assert cli_main(["report", "--run-id", run.run_id, "--build"]) == 0
     assert '"build"' in capsys.readouterr().out
 
@@ -453,13 +447,13 @@ def test_cli_text_views_and_test_report(tmp_path: Path, monkeypatch, capsys) -> 
     assert cli_main(["inspect", "--project", str(SAMPLE)]) == 0
     assert "Qt Widgets:" in capsys.readouterr().out
     assert cli_main(["widgets", "--project", str(SAMPLE)]) == 0
-    assert "pushButton" in capsys.readouterr().out
+    assert "preview" in capsys.readouterr().out
     assert cli_main(["widgets", "--project", str(SAMPLE), "--json"]) == 0
-    assert '"object_name": "pushButton"' in capsys.readouterr().out
+    assert '"object_name": "preview"' in capsys.readouterr().out
 
     registry = AdapterRegistry()
     registry.register(_FaultAdapter("timeout"))  # type: ignore[arg-type]
-    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "two_button")
+    run = EngineUnderTest(settings, adapters=registry).run(SAMPLE, "echo")
 
     class StubEngine:
         def __init__(self, _settings) -> None:
@@ -469,15 +463,15 @@ def test_cli_text_views_and_test_report(tmp_path: Path, monkeypatch, capsys) -> 
             return run
 
     monkeypatch.setattr(cli, "TestingEngine", StubEngine)
-    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "two_button"]) == 3
+    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "echo"]) == 3
     assert "Run " in capsys.readouterr().out
-    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "two_button", "--json"]) == 3
+    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "echo", "--json"]) == 3
     assert '"run_status": "execution_failed"' in capsys.readouterr().out
     run = run.model_copy(update={"run_status": RunStatus.FUNCTIONAL_FAILURES})
-    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "two_button"]) == 1
+    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "echo"]) == 1
     capsys.readouterr()
     run = run.model_copy(update={"run_status": RunStatus.INTEGRITY_VIOLATION})
-    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "two_button"]) == 4
+    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "echo"]) == 4
     capsys.readouterr()
     run = run.model_copy(update={"run_status": RunStatus.COMPLETED})
-    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "two_button"]) == 0
+    assert cli_main(["test", "--project", str(SAMPLE), "--suite", "echo"]) == 0

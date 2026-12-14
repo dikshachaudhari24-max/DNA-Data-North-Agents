@@ -1,5 +1,4 @@
 import json
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -256,7 +255,9 @@ def test_context_discovers_runtime_named_widgets_and_bounds_sources() -> None:
 
 def test_context_excludes_sensitive_source_filename(tmp_path: Path) -> None:
     project = tmp_path / "sample"
-    shutil.copytree(FIXTURES / "qt_temperature_app", project)
+    project.mkdir()
+    (project / "local.pro").write_text("QT += widgets")
+    (project / "unit.cpp").write_text("int main() {}")
     (project / "secret_values.cpp").write_text(
         'const char *api_token = "do-not-send";\n', encoding="utf-8"
     )

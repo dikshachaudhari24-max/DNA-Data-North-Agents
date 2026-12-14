@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<TestCase name="TestButtonApp">
+<TestCase name="TestEcho">
 <Environment>
     <QtVersion>5.15.2</QtVersion>
     <QtBuild>Qt 5.15.2 (x86_64&#x002D;little_endian&#x002D;llp64 shared (dynamic) release build; by GCC 8.1.0)</QtBuild>
@@ -9,21 +9,21 @@
 <Incident type="pass" file="" line="0" />
     <Duration msecs="0.4243"/>
 </TestFunction>
-<TestFunction name="testButton1">
+<TestFunction name="testInitial">
 <Message type="qinfo" file="" line="0">
-    <Description><![CDATA[DNA_OBSERVATION TC001 10]]></Description>
+    <Description><![CDATA[DNA_OBSERVATION TC001 Ready]]></Description>
 </Message>
 <Incident type="pass" file="" line="0" />
     <Duration msecs="767.509"/>
 </TestFunction>
-<TestFunction name="testButton2">
+<TestFunction name="testEcho">
 <Message type="qinfo" file="" line="0">
-    <Description><![CDATA[DNA_OBSERVATION TC002 25]]></Description>
+    <Description><![CDATA[DNA_OBSERVATION TC002 DELTA]]></Description>
 </Message>
-<Incident type="fail" file="..\generated\tst_buttonapp.cpp" line="47">
+<Incident type="fail" file="..\generated\tst_echo.cpp" line="47">
     <Description><![CDATA[Compared values are not the same
-   Actual   (label->text())       : "25"
-   Expected (QStringLiteral("20")): "20"]]></Description>
+   Actual   (label->text())       : "DELTA"
+   Expected (QStringLiteral("delta")): "delta"]]></Description>
 </Incident>
     <Duration msecs="47.7469"/>
 </TestFunction>

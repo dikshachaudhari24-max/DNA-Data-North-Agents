@@ -19,6 +19,7 @@ class AgentState(TypedDict):
     inspection: NotRequired[dict[str, object]]
     report: NotRequired[dict[str, object]]
     events: list[dict[str, object]]
+    planned_ids: NotRequired[list[str]]
     error: NotRequired[str]
     error_stage: NotRequired[str]
 

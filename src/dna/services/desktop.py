@@ -13,7 +13,8 @@ from typing import Any
 
 from dna.analysis.analyzer import resource_hints
 from dna.analysis.desktop import digest, inspect_project
-from dna.requirements.loader import load_requirements
+from dna.build.policy import build_capabilities
+from dna.requirements.documents import fingerprint, load_oracle
 
 
 class InvalidInput(ValueError):
@@ -63,6 +64,8 @@ def capabilities(root: Path) -> dict[str, Any]:
         issues.append("No adapter for ambiguous or mixed runtime technologies.")
     if not systems.intersection({"qmake", "CMake"}):
         issues.append("No supported project description detected.")
+    if set(facts.get("qt_majors", [])) - {"5", "6"}:
+        issues.append("Unsupported Qt major detected. Runtime checks cover only Qt 5 and 6.")
     if not facts["complete"]:
         issues.append("Incomplete inspection. Resolve file limits or unreadable inputs.")
     if facts["resource_hints"]:
@@ -70,6 +73,7 @@ def capabilities(root: Path) -> dict[str, Any]:
     return {
         **facts,
         "supported": not issues,
+        "build_capabilities": build_capabilities(facts),
         "qt_version": " / ".join(facts.get("qt_majors", [])) or "unknown until runtime",
         "adapters": [adapter.module + " UI Automation"] if adapter else [],
         "actions": list(adapter.actions) if adapter else [],
@@ -93,6 +97,10 @@ def _text(value: Any) -> bool:
 
 
 def unsupported(item: Any, adapter: DesktopAdapter | None = None) -> str:
+    if not item.expected_behavior and not any(
+        a.get("expected") is not None for a in item.assertions
+    ):
+        return "Unresolved expectation. Clarify in chat using instruction => expected text."
     if (
         item.status.value != "EXECUTABLE"
         or not 1 <= len(item.instructions) <= 8
@@ -102,7 +110,7 @@ def unsupported(item: Any, adapter: DesktopAdapter | None = None) -> str:
     if resource_hints(item.description) or "hardware" in item.description.lower():
         return "External hardware or resource prerequisite is unverified."
     if item.diagnostics or item.preconditions or item.dependencies or item.test_cases:
-        return "Review CSV diagnostics, dependencies or compound test cases."
+        return "Review requirements diagnostics, dependencies or compound test cases."
     for step in item.instructions:
         action = step.get("action")
         allowed = {"action", "target", "value"} if action == "set_text" else {"action", "target"}
@@ -164,46 +172,62 @@ def candidates(root: Path) -> list[dict[str, Any]]:
 
 
 def requested_ids(prompt: str, requirements: Any) -> list[str]:
-    """Only an explicit scope can narrow a reviewed CSV."""
+    """Only an explicit scope can narrow a reviewed requirements."""
     if not prompt.strip().startswith("/"):
         return []
     command, _, argument = prompt.strip().partition(" ")
     ids = list(dict.fromkeys(filter(None, re.split(r"[,\s]+", argument))))
     known = {row.requirement_id for row in requirements.requirements}
     if command != "/only" or not ids or not set(ids) <= known:
-        raise ValueError("Use /only followed by existing CSV requirement IDs.")
+        raise ValueError("Use /only followed by existing requirements requirement IDs.")
     return ids
 
 
 def execute(
     record: dict[str, Any],
     root: Path,
-    csv: Path,
+    csv: Path | None,
     reviewed: str,
     pid: int,
     progress: Callable[[dict[str, Any]], None],
+    *,
+    review: Any = None,
+    typed: str | None = None,
 ) -> dict[str, Any]:
     start = time.monotonic()
     baseline = record["analysis"].get("source_fingerprint")
     try:
         before = digest(root)
-        requirements = load_requirements(csv)
+        requirements = load_oracle(csv, typed)
     except (ValueError, OSError) as exc:
-        raise InvalidInput("Cannot verify project or CSV") from exc
+        raise InvalidInput("Cannot verify project or requirements") from exc
     adapter = ADAPTERS.get(record["analysis"].get("classification", ""))
     if requirements.diagnostics or reviewed != requirements.fingerprint:
-        raise InvalidInput("CSV changed before dispatch")
+        raise InvalidInput("requirements changed before dispatch")
     rows: list[dict[str, Any]] = []
     if baseline and before != baseline:
         raise InvalidInput("Source changed before dispatch")
+    selected = set(record.get("selected_ids", []))
+    items = requirements.requirements
+    if review is not None:
+        from dna.planning.desktop import resolve
+
+        items = tuple(resolve(review, requirements, capabilities(root)).values())
+    planned = [row for row in items if not selected or row.requirement_id in selected]
     issue = ""
     identity: dict[str, Any] = {}
+    info: Any
     try:
         if adapter is None:
-            raise ValueError("No runtime adapter")
-        state, info = _bridge({"pid": pid})
+            state, info = "BLOCKED", "No verified runtime adapter."
+        elif any(not unsupported(row, adapter) for row in planned):
+            state, info = _bridge({"pid": pid})
+        else:
+            state, info = "BLOCKED", "No supported actions"
         if state != "READY":
             issue = str(info)
+        elif not adapter or not isinstance(info, dict):
+            issue = "Runtime probe did not return a verified identity."
         elif not adapter.accepts(info, record["analysis"].get("qt_majors", [])):
             issue = "Runtime technology or Qt major differs from the inspected project."
         elif not Path(info["path"]).resolve(strict=True).is_relative_to(root):
@@ -212,19 +236,18 @@ def execute(
             identity = {
                 "pid": pid,
                 "stamp": info["stamp"],
+                "handle": info.get("handle"),
                 "path": info["path"],
                 "module": adapter.module,
                 "major": info["major"],
             }
             record["analysis"]["qt_runtime"] = info["qt"] or "unknown"
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        issue = "Could not verify running application before dispatch."
+    except subprocess.TimeoutExpired:
+        issue = "Process identity probe timed out before dispatch."
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        issue = "Process probe could not verify the executable or runtime identity."
     uncertain = False
     invalid = False
-    selected = set(record.get("selected_ids", []))
-    planned = [
-        row for row in requirements.requirements if not selected or row.requirement_id in selected
-    ]
     for index, item in enumerate(planned, 1):
         progress(
             {
@@ -238,7 +261,12 @@ def execute(
                 ],
             }
         )
-        reason = unsupported(item, adapter) or record.get("prerequisite") or issue
+        reason = (
+            (review.blocked.get(item.requirement_id) if review else None)
+            or unsupported(item, adapter)
+            or record.get("prerequisite")
+            or issue
+        )
         if invalid:
             reason = "Integrity check failed. Execution stopped."
         if uncertain:
@@ -261,7 +289,7 @@ def execute(
         rows.append(row)
         if not reason:
             try:
-                invalid = digest(root) != before or load_requirements(csv).fingerprint != reviewed
+                invalid = digest(root) != before or fingerprint(csv, typed) != reviewed
             except (OSError, ValueError):
                 invalid = True
             if invalid:
@@ -306,16 +334,16 @@ def execute(
     after = oracle_after = None
     try:
         after = digest(root)
-        oracle_after = load_requirements(csv).fingerprint
+        oracle_after = fingerprint(csv, typed)
     except Exception:
         record["diagnostics"] = ["Could not complete integrity verification."]
     if invalid or after != before or reviewed != oracle_after:
         for row in rows:
             if row["status"] != "UNKNOWN_OUTCOME":
                 row["status"] = "BLOCKED"
-            row["diagnostics"].append("Source or CSV integrity verification failed.")
-        record["diagnostics"] = ["Source or CSV integrity verification failed."]
-        status = "INVALID"
+            row["diagnostics"].append("Source or requirements integrity verification failed.")
+        record["diagnostics"] = ["Source or requirements integrity verification failed."]
+        status = "UNKNOWN_OUTCOME" if uncertain else "INVALID"
     elif uncertain:
         status = "UNKNOWN_OUTCOME"
     elif any(row["status"] == "FAIL" for row in rows):
@@ -336,7 +364,7 @@ def execute(
             "source_after": after,
             "oracle_before": reviewed,
             "oracle_after": oracle_after,
-            "requirement_source": csv.name,
+            "requirement_source": csv.name if csv else "Chat",
             "local_inference": {
                 "planner": "deterministic",
                 "model_calls": 0,

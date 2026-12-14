@@ -222,6 +222,10 @@ def test_runtime_match_and_scope(oracle, monkeypatch, technology, runtime, versi
     )
     assert result["status"] == expected
     assert len(calls) == (2 if expected == "PASS" else 1)
+    if expected == "BLOCKED":
+        assert (
+            "Runtime technology or Qt major" in result["requirement_results"][0]["diagnostics"][0]
+        )
     assert [row["requirement_id"] for row in result["requirement_results"]] == ids
     with pytest.raises(ValueError):
         desktop.requested_ids("/only " + uuid4().hex, reqs)

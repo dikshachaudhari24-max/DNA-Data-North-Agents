@@ -1,0 +1,226 @@
+"""Transient, reviewable desktop proposals. The model has no assertion or verdict fields."""
+
+import hashlib
+import json
+import time
+from typing import Any, Literal
+
+from pydantic import Field
+
+from dna.core.config import Settings
+from dna.llm.gateway import ModelGateway
+from dna.llm.models import ModelRequest
+from dna.requirements.loader import RequirementSet
+from dna.requirements.models import Requirement, RequirementStatus
+from dna.services.desktop import ADAPTERS, unsupported
+from dna.testing.models import StrictModel
+
+
+class Step(StrictModel):
+    action: Literal["click", "set_text"]
+    target: str = Field(min_length=1, max_length=101)
+    value: str | None = Field(default=None, max_length=512)
+
+
+class Proposal(StrictModel):
+    steps: list[Step] = Field(min_length=1, max_length=8)
+    output: str = Field(min_length=1, max_length=101)
+
+
+def _content_hash(requirements: RequirementSet) -> str:
+    rows = [
+        row.model_dump(mode="json", exclude={"source_file"}) for row in requirements.requirements
+    ]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+class Review(StrictModel):
+    content_hash: str | None = None
+    source: str = Field(pattern=r"^[0-9a-f]{64}$")
+    oracle: str = Field(pattern=r"^[0-9a-f]{64}$")
+    proposals: dict[str, Proposal] = Field(default_factory=dict, max_length=10)
+    blocked: dict[str, str] = Field(default_factory=dict)
+    calls: int = Field(default=0, ge=0, le=10)
+    elapsed_ms: float = Field(default=0, ge=0)
+
+
+class DesktopBatch(StrictModel):
+    typed: str | None = Field(None, min_length=1, max_length=8000)
+    review: Review
+    pid: int = Field(strict=True, gt=0, le=2147483647)
+    selected: list[str]
+    session: str = Field(pattern=r"^dashboard_[a-f0-9]{32}$")
+    trusted: Literal[True]
+    confirmed: Literal[True]
+
+    def authorization(self) -> str:
+        data = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(data.encode()).hexdigest()
+
+
+_ROLES = {
+    "click": {"QPushButton", "QToolButton", "Button", "ToolButton", "RoundButton"},
+    "set_text": {"QLineEdit", "QPlainTextEdit", "QTextEdit", "TextField", "TextArea", "TextEdit"},
+}
+_OUTPUT = _ROLES["set_text"] | {"QLabel", "Label", "Text"}
+
+
+def eligible(item: Requirement) -> bool:
+    if (
+        item.instructions
+        or item.status != RequirementStatus.INCOMPLETE
+        or item.diagnostics
+        or not item.description
+        or item.dependencies
+        or item.preconditions
+        or item.test_cases
+        or len(item.assertions) != 1
+    ):
+        return False
+    assertion = item.assertions[0]
+    return (
+        assertion.get("property") == "text"
+        and assertion.get("operator") == "equals"
+        and isinstance(assertion.get("expected"), str)
+        and bool(assertion["expected"].strip())
+        and not any(
+            v is not None
+            for k, v in assertion.items()
+            if k not in {"target", "property", "operator", "expected"}
+        )
+    )
+
+
+def apply_proposal(item: Requirement, proposal: Proposal, facts: dict[str, Any]) -> Requirement:
+    if not eligible(item):
+        raise ValueError("An independent, unambiguous text expectation is required")
+    adapter = ADAPTERS.get(facts.get("classification", ""))
+    if not adapter or not facts["supported"]:
+        raise ValueError("Unsupported runtime")
+    controls = facts["selectors"]
+    for step in proposal.steps:
+        if (
+            step.action not in adapter.actions
+            or controls.get(step.target) not in _ROLES[step.action]
+        ):
+            raise ValueError("Unverified action or target")
+        if step.action == "set_text" and (not step.value or step.value not in item.description):
+            raise ValueError("Input was not supplied by the requirement")
+    check = item.assertions[0]
+    if controls.get(proposal.output) not in _OUTPUT or (
+        check.get("target") and check["target"] != proposal.output
+    ):
+        raise ValueError("Output is unavailable or conflicts with requirements")
+    result = item.model_copy(
+        update={
+            "instructions": tuple(step.model_dump(exclude_none=True) for step in proposal.steps),
+            "assertions": (
+                {
+                    "target": proposal.output,
+                    "property": "text",
+                    "operator": "equals",
+                    "expected": check["expected"],
+                },
+            ),
+            "status": RequirementStatus.EXECUTABLE,
+        }
+    )
+    if unsupported(result, adapter):
+        raise ValueError("Unsupported action or assertion")
+    return result
+
+
+def propose(
+    requirements: RequirementSet,
+    facts: dict[str, Any],
+    settings: Settings,
+    ready: bool,
+    prompt: str = "",
+    gateway: ModelGateway | None = None,
+) -> Review:
+    proposed: dict[str, Proposal] = {}
+    blocked: dict[str, str] = {}
+    calls = 0
+    elapsed = 0.0
+    for item in requirements.requirements:
+        if not eligible(item):
+            continue
+        key = item.requirement_id
+        if not ready or not settings.llm_enabled or not settings.security_local_only:
+            blocked[key] = (
+                "Structured steps needed. Verify the configured local model and request proposals."
+            )
+            continue
+        if not facts["supported"] or not facts.get("selectors"):
+            blocked[key] = "No supported control evidence for a proposal."
+            continue
+        if calls >= settings.llm_max_calls_per_batch or elapsed >= 59000:
+            blocked[key] = "Local planning budget exhausted."
+            continue
+        gateway = gateway or ModelGateway(settings)
+        context = json.dumps(
+            {
+                "instruction": prompt[:500],
+                "description": item.description[:1000],
+                "controls": dict(list(facts["selectors"].items())[:40]),
+                "actions": facts["actions"],
+                "output": item.assertions[0].get("target"),
+            },
+            ensure_ascii=False,
+        )
+        request = ModelRequest(
+            task="desktop_steps",
+            prompt_version="desktop-1",
+            system_prompt=(
+                "Propose only UI steps and one text output ID from the supplied controls. "
+                "Use click or set_text. Only set_text may have a value, "
+                "verbatim from description. Never return expectations, code or verdicts."
+            ),
+            user_context=context,
+            output_schema=gateway.json_schema(Proposal),
+            context_budget=settings.llm_context_length,
+            output_budget=settings.llm_max_output_tokens,
+            timeout_seconds=min(settings.llm_timeout_seconds, 30, 60 - elapsed / 1000),
+        )
+        started = time.monotonic()
+        calls += 1
+        try:
+            response, proposal = gateway.generate(request, Proposal)
+            if response.model != settings.llm_model or response.provider != "ollama":
+                raise ValueError("Unexpected model")
+            apply_proposal(item, proposal, facts)
+            proposed[key] = proposal
+        except Exception:
+            blocked[key] = (
+                "Local inference failed or proposal conflicted with evidence or the oracle."
+            )
+        finally:
+            elapsed += (time.monotonic() - started) * 1000
+    return Review(
+        source=facts["source_fingerprint"],
+        oracle=requirements.fingerprint,
+        content_hash=_content_hash(requirements),
+        proposals=proposed,
+        blocked=blocked,
+        calls=calls,
+        elapsed_ms=round(elapsed, 2),
+    )
+
+
+def resolve(
+    review: Review, requirements: RequirementSet, facts: dict[str, Any]
+) -> dict[str, Requirement]:
+    if (
+        not facts["supported"]
+        or review.source != facts["source_fingerprint"]
+        or review.oracle != requirements.fingerprint
+        or (review.content_hash is not None and review.content_hash != _content_hash(requirements))
+        or requirements.diagnostics
+    ):
+        raise ValueError("Project or oracle changed")
+    items = {item.requirement_id: item for item in requirements.requirements}
+    if len(items) != len(requirements.requirements) or not items:
+        raise ValueError("Unique nonempty requirements required")
+    for key, proposal in review.proposals.items():
+        items[key] = apply_proposal(items[key], proposal, facts)
+    return items

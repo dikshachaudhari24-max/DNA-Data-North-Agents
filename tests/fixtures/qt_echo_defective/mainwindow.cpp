@@ -1,14 +1,14 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 
-#include <QPushButton>
+#include <QLineEdit>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
-    connect(ui->pushButton, &QPushButton::clicked, this,
-            [this] { ui->outputLabel->setText("10"); });
+    connect(ui->entry, &QLineEdit::textChanged, this,
+            [this](const QString &value) { ui->preview->setText(value.toUpper()); });
 }
 
 MainWindow::~MainWindow()

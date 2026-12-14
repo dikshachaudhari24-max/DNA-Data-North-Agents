@@ -7,23 +7,40 @@ function Finish-DnaObservation($state, $detail) {
     [Console]::WriteLine((@{state=$state; detail=$detail} | ConvertTo-Json -Compress))
     exit 0
 }
+# Only fixed diagnostics cross the bridge. Never return provider exception text.
+function Stop-DnaCheck($reason) {
+    $script:failure = "$scope - $reason"
+    throw 'Precondition not satisfied'
+}
+function Test-DnaControl($items, $kind, $owner) {
+    if (!$items.Count) { Stop-DnaCheck 'Exact AutomationId missing' }
+    if ($items.Count -ne 1) { Stop-DnaCheck 'Ambiguous AutomationId' }
+    $info = $items[0].Current
+    if ($info.ProcessId -ne $owner) { Stop-DnaCheck 'Wrong process owner' }
+    if ($kind -notcontains $info.ControlType) { Stop-DnaCheck 'Control role mismatch' }
+    if ($info.IsOffscreen) { Stop-DnaCheck 'Hidden or offscreen control' }
+    if (!$info.IsEnabled) { Stop-DnaCheck 'Disabled control' }
+    if ($info.IsPassword) { Stop-DnaCheck 'Protected control' }
+}
+function Get-DnaPattern($item, $pattern, $name) {
+    $script:failure = "$scope - $name pattern unavailable"
+    $result = $item.GetCurrentPattern($pattern)
+    if (!$result) { Stop-DnaCheck "$name pattern unavailable" }
+    return $result
+}
 function Find-DnaControl($key, $kind) {
+    $script:failure = "$scope - UIA lookup or control access denied"
     $condition = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::AutomationIdProperty, [string]$key)
     $items = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
-    if ($items.Count -ne 1) { throw 'Missing or ambiguous AutomationId' }
-    $item = $items[0]
-    $info = $item.Current
-    if ($info.ProcessId -ne $proc.Id -or $kind -notcontains $info.ControlType -or
-        !$info.IsEnabled -or $info.IsOffscreen -or $info.IsPassword) {
-        throw 'Unexpected control type, ownership or visibility'
-    }
-    return $item
+    Test-DnaControl $items $kind $proc.Id
+    return $items[0]
 }
 function Read-DnaText($item) {
     if ($item.Current.ControlType -eq [Windows.Automation.ControlType]::Edit) {
-        return $item.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        return (Get-DnaPattern $item ([Windows.Automation.ValuePattern]::Pattern) Value).Current.Value
     }
+    $script:failure = "$scope - cannot read accessible name"
     return $item.Current.Name
 }
 
@@ -41,10 +58,17 @@ try {
         }
         Finish-DnaObservation CANDIDATES $found
     }
+    $scope = "Process"
+    $failure = "Process - PID not found or access denied"
     $proc = Get-Process -Id $request.pid
+    $failure = "Process - cannot verify start time"
     $stamp = $proc.StartTime.ToUniversalTime().Ticks.ToString()
+    $failure = "Process - executable inaccessible"
+    if (!$proc.Path) { Stop-DnaCheck 'Missing executable path' }
+    $failure = "Window - cannot access main handle"
     $handle = $proc.MainWindowHandle
-    if (!$proc.Path -or !$handle.ToInt64()) { Finish-DnaObservation BLOCKED 'No accessible main window' }
+    if (!$handle.ToInt64()) { Finish-DnaObservation BLOCKED 'No accessible main window' }
+    $failure = "Runtime - module inspection denied"
     $modules = @($proc.Modules | Where-Object { $_.ModuleName -match '^Qt[56](Widgets|Quick)d?\.dll$' })
     if ($modules.Count -ne 1 -or $modules[0].ModuleName -notmatch '^Qt([56])(Widgets|Quick)d?\.dll$') {
         Finish-DnaObservation BLOCKED 'Missing or mixed Qt runtime'
@@ -52,40 +76,57 @@ try {
     $major = $Matches[1]
     $family = $Matches[2]
     if (!$request.stamp) {
-        Finish-DnaObservation READY @{stamp=$stamp; path=$proc.Path; qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family}
+        Finish-DnaObservation READY @{stamp=$stamp; handle=$handle.ToInt64(); path=$proc.Path; qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family}
     }
-    if ($stamp -ne $request.stamp -or $proc.Path -ne $request.path -or
-        $family -ne $request.module -or $major -ne $request.major) {
-        Finish-DnaObservation BLOCKED 'Application identity changed'
+    if ($stamp -ne $request.stamp) { Stop-DnaCheck 'Start time changed' }
+    if ($proc.Path -ne $request.path) { Stop-DnaCheck 'Executable changed' }
+    if ($handle.ToInt64() -ne $request.handle) { Stop-DnaCheck 'Main window changed' }
+    if ($family -ne $request.module -or $major -ne $request.major) {
+        Stop-DnaCheck 'Qt runtime changed'
     }
+    $failure = "Window - UI Automation unavailable"
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $failure = "Window - inaccessible or ownership unknown"
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-    if ($window.Current.ProcessId -ne $proc.Id) { throw 'Owner changed' }
+    if ($window.Current.ProcessId -ne $proc.Id) { Stop-DnaCheck 'Main window owner changed' }
     $textTypes = @([Windows.Automation.ControlType]::Text,[Windows.Automation.ControlType]::Edit)
     $outputs = @()
     foreach ($key in $request.outputs) {
+        $scope = "Output $($outputs.Count + 1)"
         $output = Find-DnaControl $key $textTypes
         $outputs += $output
         $null = Read-DnaText $output
     }
     $actions = @()
     foreach ($step in $request.steps) {
+        $scope = "Action $($actions.Count + 1)"
         if ($step.action -eq 'click') {
             $kind = [Windows.Automation.ControlType]::Button
             $pattern = [Windows.Automation.InvokePattern]::Pattern
         } elseif ($step.action -eq 'set_text') {
             $kind = [Windows.Automation.ControlType]::Edit
             $pattern = [Windows.Automation.ValuePattern]::Pattern
-        } else { throw 'Unexpected action' }
+        } else { Stop-DnaCheck 'Unsupported action' }
         $control = Find-DnaControl $step.target $kind
-        $operation = $control.GetCurrentPattern($pattern)
-        if ($step.action -eq 'set_text' -and $operation.Current.IsReadOnly) { throw 'Read only' }
-        $actions += @{step=$step; element=$control; kind=$kind; operation=$operation}
+        $name = if ($step.action -eq 'click') { 'Invoke' } else { 'Value' }
+        $operation = Get-DnaPattern $control $pattern $name
+        $failure = "$scope - cannot verify write access"
+        if ($step.action -eq 'set_text' -and $operation.Current.IsReadOnly) { Stop-DnaCheck 'Read-only input' }
+        $actions += @{scope=$scope; step=$step; element=$control; kind=$kind; operation=$operation}
     }
     foreach ($action in $actions) {
+        $scope = $action.scope
         $current = Find-DnaControl $action.step.target $action.kind
-        if (![Windows.Automation.Automation]::Compare($current,$action.element) -or $proc.HasExited) { throw 'Control changed' }
-        $before = @($outputs | ForEach-Object { Read-DnaText $_ })
+        $failure = "$scope - cannot verify control identity"
+        if (![Windows.Automation.Automation]::Compare($current,$action.element) -or $proc.HasExited) { Stop-DnaCheck 'Control changed or process exited' }
+        $before = @(
+            for ($j = 0; $j -lt $outputs.Count; $j++) {
+                $scope = "Output $($j + 1)"
+                $same = Find-DnaControl $request.outputs[$j] $textTypes
+                if (![Windows.Automation.Automation]::Compare($same,$outputs[$j])) { Stop-DnaCheck 'Output changed' }
+                [string](Read-DnaText $same)
+            }
+        )
         $dispatched = $true
         if ($action.step.action -eq 'click') { $action.operation.Invoke() }
         else {
@@ -113,5 +154,5 @@ try {
     Finish-DnaObservation UNKNOWN_OUTCOME 'No stable text change after final action'
 } catch {
     if ($dispatched) { Finish-DnaObservation UNKNOWN_OUTCOME 'Observation lost after dispatch' }
-    Finish-DnaObservation BLOCKED 'Check PID, access, unique visible AutomationIds and Invoke/Value support'
+    Finish-DnaObservation BLOCKED $failure
 }

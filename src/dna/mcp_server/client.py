@@ -99,6 +99,7 @@ class _BoundedTextSink:
                         stage
                         not in {
                             "batch_execution",
+                            "desktop",
                             "toolchain_check",
                             "git_probe",
                             "build",
@@ -152,17 +153,18 @@ class DNAClient:
     def __init__(
         self,
         project: Path,
-        requirements: Path,
+        requirements: Path | None,
         run_id: str,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or Settings()
         env = os.environ.copy()
+        env.pop("DNA_DESKTOP_AUTH", None)
         env.update(
             {
                 "DNA_MCP_RUN_ID": run_id,
                 "DNA_MCP_PROJECT": str(project),
-                "DNA_MCP_REQUIREMENTS": str(requirements),
+                "DNA_MCP_REQUIREMENTS": str(requirements) if requirements else "",
                 "LANGSMITH_TRACING": "false",
                 "LANGCHAIN_TRACING_V2": "false",
                 "OLLAMA_NO_CLOUD": "1",
@@ -187,10 +189,21 @@ class DNAClient:
         self._deadline = self._started + self.settings.agent_run_timeout_seconds
         self._stderr = _BoundedTextSink(self._run_id, self._record_event)
         self._closed = False
+        self.progress: Callable[[dict[str, object]], None] | None = None
+
+    def authorize_desktop(self, digest: str, progress: Callable[[dict[str, object]], None]) -> None:
+        if self.session is not None or not self.parameters.env:
+            raise RuntimeError("Authorization must precede MCP startup")
+        self.parameters.env["DNA_DESKTOP_AUTH"] = digest
+        self.parameters.args = ["-I", "-B", "-m", "dna.mcp_server"]
+        self.parameters.cwd = str(Path(sys.executable).parent)
+        self.progress = progress
 
     def _record_event(self, item: dict[str, object]) -> None:
         with self._event_lock:
             self.events.append(item)
+        if self.progress and item.get("stage") == "desktop":
+            self.progress(item)
 
     def drain_events(self) -> list[dict[str, object]]:
         with self._event_lock:

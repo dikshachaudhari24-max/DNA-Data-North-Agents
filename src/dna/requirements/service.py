@@ -110,7 +110,6 @@ def prepare_plan(
     planning_dir = workspace.path / "planning"
     requirement_dir.mkdir()
     planning_dir.mkdir()
-    shutil.copyfile(requirements.source, requirement_dir / "original_requirements.csv")
     (requirement_dir / "normalized_requirements.json").write_text(
         json.dumps(
             [item.model_dump(mode="json") for item in planning.requirements],
@@ -262,7 +261,11 @@ def execute_requirements(
         return report
     plan_path = workspace / "planning" / "test_plan.json"
     oracle_path = workspace / "planning" / "protected_oracle.json"
-    snapshot_bytes = (workspace / "requirements" / "original_requirements.csv").read_bytes()
+    if requirements.source is None:
+        raise ValueError("File-backed requirements required")
+    reviewed_hash = hashlib.sha256(requirements.source.read_bytes()).hexdigest()
+    if reviewed_hash != requirements.fingerprint:
+        raise ValueError("Requirements changed before execution")
     oracle_bytes = oracle_path.read_bytes()
     plan_bytes = plan_path.read_bytes()
     plan_before = TestPlan.model_validate_json(plan_bytes)
@@ -308,14 +311,13 @@ def execute_requirements(
     shutil.copytree(workspace / "requirements", run.workspace / "requirements", dirs_exist_ok=True)
     shutil.copytree(workspace / "planning", run.workspace / "planning", dirs_exist_ok=True)
     current_source_hash = hashlib.sha256(requirements.source.read_bytes()).hexdigest()
-    snapshot_hash = hashlib.sha256(snapshot_bytes).hexdigest()
     oracle_unchanged = (
         hashlib.sha256((run.workspace / "planning" / "protected_oracle.json").read_bytes()).digest()
         == hashlib.sha256(oracle_bytes).digest()
         and hashlib.sha256((run.workspace / "planning" / "test_plan.json").read_bytes()).digest()
         == hashlib.sha256(plan_bytes).digest()
     )
-    input_unchanged = current_source_hash == requirements.fingerprint == snapshot_hash
+    input_unchanged = current_source_hash == requirements.fingerprint == reviewed_hash
     mapping = {item.requirement_id: item for item in planning.requirements}
     test_to_requirement = {item.test_id: item.requirement_id for item in planning.plan.tests}
     results_by_requirement: dict[str, list[Any]] = {}
