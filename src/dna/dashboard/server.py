@@ -1171,6 +1171,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             )
             context_diagnostics = {
                 **selected["diagnostics"],
+                "selected_context": selected["context"],
                 "static_status": "complete" if facts["complete"] else "partial",
                 "runtime_status": (
                     "complete"
@@ -1249,6 +1250,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "requirement_id": item.requirement_id,
                         "description": item.description,
                         "qwen": outcome.public(),
+                        "proposal_diagnostics": review.proposal_diagnostics.get(
+                            item.requirement_id, {}
+                        ),
                         "interpretation": decision.model_dump(mode="json"),
                         "needs_clarification": decision.needs_clarification,
                         "can_apply_missing_steps": can_apply_missing_steps(original),

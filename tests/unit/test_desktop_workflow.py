@@ -99,6 +99,9 @@ def model_review(project, overrides=None):
 
 def test_production_proposal_receives_selected_application_context(project):
     root, csv = project
+    csv.write_text(
+        "requirement_id,description,expected\nR1,Click refreshNow and verify output,verified\n"
+    )
     facts = desktop.capabilities(root)
     facts["application_context"] = {
         "fingerprint": "f" * 64,
@@ -116,7 +119,19 @@ def test_production_proposal_receives_selected_application_context(project):
                 "runtime_candidates": [],
                 "match_status": "MATCHED",
                 "uncertainty": [],
-            }
+            },
+            {
+                "static": {"object_name": "response", "qt_class": "QLabel", "declared_text": "0"},
+                "runtime": {
+                    "automation_id": "mainWindow.panel.response",
+                    "accessible_name": "10",
+                    "control_type": "ControlType.Text",
+                    "supported_observations": ["text"],
+                },
+                "runtime_candidates": [],
+                "match_status": "MATCHED",
+                "uncertainty": [],
+            },
         ],
     }
     settings = Settings(llm_enabled=True)
@@ -148,12 +163,17 @@ def test_production_proposal_receives_selected_application_context(project):
     )
     assert review.proposals
     analysis_request = next(item for item in requests if item.task == "requirement_analysis")
-    assert "Observed refresh" in analysis_request.user_context
+    assert "refreshNow" in analysis_request.user_context
     assert '"expected":"verified"' not in analysis_request.user_context
     request = next(item for item in requests if item.task == "desktop_steps")
-    assert "Observed refresh" in request.user_context
+    assert "Refresh" in request.user_context
+    assert "response" in request.user_context
     assert "refreshNow" in request.user_context
     assert "verified" not in request.user_context
+    sent = json.loads(request.user_context)
+    assert {row["selector"] for row in sent["controls"]} == {"refreshNow", "response"}
+    assert all("static" not in row and "runtime" not in row for row in sent["controls"])
+    assert all(row["label"] != "10" for row in sent["controls"])
     assert review.application_context_fingerprint == facts["application_context"]["fingerprint"]
     facts["application_context"]["fingerprint"] = "0" * 64
     with pytest.raises(ValueError, match="Application context changed"):
@@ -174,6 +194,10 @@ def test_production_proposal_receives_selected_application_context(project):
 def test_reject_untrusted_proposal(project, override):
     review = model_review(project, override)
     assert review.blocked and not review.proposals
+    if override.get("output") == "missing":
+        diagnostic = review.proposal_diagnostics["R1"]
+        assert diagnostic["validation"] == "rejected"
+        assert diagnostic["parsed_response"]["output"] == "missing"
     if override.get("output") == "10":
         assert review.blocked["R1"] == (
             "Qwen returned an output that is not a compatible control identifier."

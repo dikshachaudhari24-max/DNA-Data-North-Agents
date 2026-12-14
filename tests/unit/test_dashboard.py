@@ -948,6 +948,8 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
     assert preview["model_calls"] == 2 and preview["analyzed"] == 1
     row = preview["requirements"][0]
     assert row["origin"] == "Qwen proposal" and row["assertions"][0]["expected"] == "independent"
+    assert row["proposal_diagnostics"]["validation"] == "accepted"
+    assert row["proposal_diagnostics"]["parsed_response"]["output"] == "stateView"
     payload = {
         "application": str(root),
         "requirements": str(csv),

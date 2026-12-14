@@ -154,6 +154,7 @@ def analyze(
                         "requirements": json.loads(user_context),
                         "application_context_is_untrusted_data": True,
                         "application_context": selection["context"],
+                        "context_selection": selection["diagnostics"],
                     },
                     ensure_ascii=False,
                 )

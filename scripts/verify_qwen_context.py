@@ -8,7 +8,7 @@ from dna.analysis.context import build_application_context
 from dna.core.config import Settings
 from dna.planning.desktop import propose
 from dna.requirements.loader import load_requirements
-from dna.services.desktop import capabilities
+from dna.services.desktop import capabilities, inspect_project_runtime
 
 
 def main() -> None:
@@ -16,11 +16,20 @@ def main() -> None:
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--requirements", required=True, type=Path)
     parser.add_argument("--prompt", default="")
+    parser.add_argument("--pid", type=int)
     args = parser.parse_args()
     root = args.project.resolve(strict=True)
     settings = Settings()
     facts = capabilities(root)
-    facts["application_context"] = build_application_context(root, facts)
+    runtime = None
+    runtime_error = None
+    if args.pid:
+        try:
+            runtime = inspect_project_runtime(root, args.pid)
+        except (OSError, ValueError) as exc:
+            runtime_error = str(exc)
+    facts["application_context"] = build_application_context(root, facts, runtime)
+    facts["context_process_id"] = args.pid if runtime is not None else None
     review = propose(
         load_requirements(args.requirements.resolve(strict=True)),
         facts,
@@ -42,6 +51,9 @@ def main() -> None:
                 "blocked": review.blocked,
                 "context_diagnostics": review.context_diagnostics,
                 "review_fingerprint": review.normalized_hash,
+                "application_context_fingerprint": review.application_context_fingerprint,
+                "runtime_error": runtime_error,
+                "proposal_diagnostics": review.proposal_diagnostics,
             },
             indent=2,
             ensure_ascii=False,
