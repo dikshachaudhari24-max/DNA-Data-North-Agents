@@ -1,0 +1,3 @@
+﻿requirement_id,description,expected
+REQ_1,Value 10 should be displayed when Button 1 is clicked.,10
+REQ_2,Value 20 should be displayed when Button 2 is clicked.,20

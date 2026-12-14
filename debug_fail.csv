@@ -1,0 +1,2 @@
+requirement_id,description,instructions,assertions
+REQ_FAIL_TEST,Button 1 should display 999,"[{""action"": ""click"", ""target"": ""MainWindow.centralwidget.pushButton""}]","[{""target"": ""MainWindow.centralwidget.outputLabel"", ""property"": ""text"", ""operator"": ""equals"", ""expected"": ""999""}]"
