@@ -89,6 +89,7 @@ def model_review(project, overrides=None):
         {"expected": "other"},
         {"verdict": "PASS"},
         {"output": "missing"},
+        {"output": "10"},
         {"steps": [{"action": "click", "target": "response"}]},
         {"steps": [{"action": "run", "target": "refreshNow"}]},
     ],
@@ -96,6 +97,10 @@ def model_review(project, overrides=None):
 def test_reject_untrusted_proposal(project, override):
     review = model_review(project, override)
     assert review.blocked and not review.proposals
+    if override.get("output") == "10":
+        assert review.blocked["R1"] == (
+            "Qwen returned an output that is not a compatible control identifier."
+        )
 
 
 def test_revalidate_oracle_and_evidence(project):

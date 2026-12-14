@@ -170,11 +170,16 @@ def propose(
         )
         request = ModelRequest(
             task="desktop_steps",
-            prompt_version="desktop-1",
+            prompt_version="desktop-2-grounded-targets",
             system_prompt=(
-                "Propose only UI steps and one text output ID from the supplied controls. "
-                "Use click or set_text. Only set_text may have a value, "
-                "verbatim from description. Never return expectations, code or verdicts."
+                "Return only supported UI steps and one output selector. Every target and output "
+                "must be copied exactly from the supplied controls map. A selector is a control "
+                "identifier whose mapped value is its Qt class. Never put visible text, an "
+                "expected value, a description, or a class name in a selector field. For an "
+                "output selector, choose only a control whose mapped class is QLabel, Label, "
+                "Text, or another supplied readable output control. Use click for a button. "
+                "Use set_text only when the requirement itself supplies an exact input value. "
+                "Never return, infer, change, or restate expected values, code, or verdicts."
             ),
             user_context=context,
             output_schema=gateway.json_schema(Proposal),
@@ -190,10 +195,31 @@ def propose(
                 raise ValueError("Unexpected model")
             apply_proposal(item, proposal, facts)
             proposed[key] = proposal
-        except Exception:
-            blocked[key] = (
-                "Local inference failed or proposal conflicted with evidence or the oracle."
-            )
+        except Exception as exc:
+            # Keep useful planner diagnostics without returning provider output or arbitrary
+            # exception text, which may contain prompts, document content, or local details.
+            reason = str(exc)
+            if (
+                isinstance(exc, ValueError)
+                and reason == "Output is unavailable or conflicts with requirements"
+            ):
+                blocked[key] = (
+                    "Qwen returned an output that is not a compatible control identifier."
+                )
+            elif isinstance(exc, ValueError) and reason == "Unverified action or target":
+                blocked[key] = (
+                    "Qwen returned an action target that conflicts with inspected controls."
+                )
+            elif isinstance(exc, ValueError) and reason == "Unexpected model":
+                blocked[key] = "Inference response did not match the configured local model."
+            elif isinstance(exc, ValueError) and reason == "Unsupported runtime":
+                blocked[key] = "Project capabilities changed or do not support this proposal."
+            elif isinstance(exc, ValueError):
+                blocked[key] = "Qwen proposal failed the independent plan validator."
+            else:
+                blocked[key] = (
+                    "Local inference failed. Check local model readiness and retry review."
+                )
         finally:
             elapsed += (time.monotonic() - started) * 1000
     return Review(
