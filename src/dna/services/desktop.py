@@ -171,6 +171,18 @@ def candidates(root: Path) -> list[dict[str, Any]]:
     return result
 
 
+def inspect_runtime(pid: int, *, expected_path: str | None = None, expected_stamp: str | None = None) -> dict[str, Any]:
+    """Read accessible controls from one process after validating its identity."""
+    if not 0 < pid <= 2147483647:
+        raise ValueError("A valid process ID is required")
+    state, detail = _bridge({"inspectPid": pid, "expectedPath": expected_path, "expectedStamp": expected_stamp})
+    if state != "INSPECTED" or not isinstance(detail, dict):
+        raise ValueError(str(detail) if isinstance(detail, str) else "Runtime inspection blocked")
+    if detail.get("pid") != pid or not isinstance(detail.get("controls"), list):
+        raise ValueError("Runtime inspection returned invalid identity")
+    return detail
+
+
 def requested_ids(prompt: str, requirements: Any) -> list[str]:
     """Only an explicit scope can narrow a reviewed requirements."""
     if not prompt.strip().startswith("/"):

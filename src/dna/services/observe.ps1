@@ -45,6 +45,46 @@ function Read-DnaText($item) {
 }
 
 try {
+    if ($request.inspectPid) {
+        $scope = 'Runtime inspection'
+        $failure = 'Process - PID not found or access denied'
+        $proc = Get-Process -Id ([int]$request.inspectPid)
+        $failure = 'Process - cannot verify start time'
+        $stamp = $proc.StartTime.ToUniversalTime().Ticks.ToString()
+        $failure = 'Process - executable inaccessible'
+        if (!$proc.Path) { Stop-DnaCheck 'Missing executable path' }
+        if ($request.expectedPath -and $proc.Path -ne $request.expectedPath) { Stop-DnaCheck 'Executable changed' }
+        if ($request.expectedStamp -and $stamp -ne $request.expectedStamp) { Stop-DnaCheck 'Start time changed' }
+        $handle = $proc.MainWindowHandle
+        if (!$handle.ToInt64()) { Finish-DnaObservation BLOCKED 'No accessible main window' }
+        $modules = @($proc.Modules | Where-Object { $_.ModuleName -match '^Qt[56](Widgets|Quick)d?\.dll$' })
+        if ($modules.Count -ne 1 -or $modules[0].ModuleName -notmatch '^Qt([56])(Widgets|Quick)d?\.dll$') { Finish-DnaObservation BLOCKED 'Missing or mixed Qt runtime' }
+        $major = $Matches[1]; $family = $Matches[2]
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        if ($window.Current.ProcessId -ne $proc.Id) { Stop-DnaCheck 'Main window owner changed' }
+        $all = $window.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)
+        $inventory = @(); $limited = $false; $maximum = 500
+        for ($i=0; $i -lt $all.Count; $i++) {
+            if ($inventory.Count -ge $maximum) { $limited=$true; break }
+            try {
+                $e=$all.Item($i); $c=$e.Current
+                if ($c.ProcessId -ne $proc.Id -or $c.ControlType -eq [Windows.Automation.ControlType]::Custom) { continue }
+                $id=[string]$c.AutomationId; $name=[string]$c.Name
+                if (!$id -and !$name) { continue }
+                $patterns=@(); $actions=@(); $observations=@()
+                foreach ($pair in @(@('Invoke',[Windows.Automation.InvokePattern]::Pattern),@('Value',[Windows.Automation.ValuePattern]::Pattern),@('Text',[Windows.Automation.TextPattern]::Pattern),@('Selection',[Windows.Automation.SelectionPattern]::Pattern),@('SelectionItem',[Windows.Automation.SelectionItemPattern]::Pattern),@('Toggle',[Windows.Automation.TogglePattern]::Pattern),@('ExpandCollapse',[Windows.Automation.ExpandCollapsePattern]::Pattern),@('RangeValue',[Windows.Automation.RangeValuePattern]::Pattern))) {
+                    if ($e.TryGetCurrentPattern($pair[1], [ref]$null)) { $patterns += $pair[0] }
+                }
+                if ($patterns -contains 'Invoke' -and $c.ControlType -eq [Windows.Automation.ControlType]::Button -and $c.IsEnabled) { $actions += 'click' }
+                if ($patterns -contains 'Value' -and $c.ControlType -eq [Windows.Automation.ControlType]::Edit) { $observations += 'value'; $actions += 'set_text' }
+                if ($c.ControlType -eq [Windows.Automation.ControlType]::Text -or $c.ControlType -eq [Windows.Automation.ControlType]::Edit) { $observations += 'text' }
+                $rid=@($e.GetRuntimeId() | ForEach-Object { [string]$_ }) -join '.'
+                $inventory += @{automation_id=$id; accessible_name=$name; control_type=$c.ControlType.ProgrammaticName; process_id=$c.ProcessId; enabled=$c.IsEnabled; is_offscreen=$c.IsOffscreen; supported_patterns=$patterns; supported_actions=$actions; supported_observations=$observations; read_only=if($patterns -contains 'Value'){$e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.IsReadOnly}else{$null}; runtime_id=$rid; evidence_type='runtime_uia'}
+            } catch { continue }
+        }
+        Finish-DnaObservation INSPECTED @{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family; controls=$inventory; complete=(!$limited); limitations=$(if($limited){@('Control limit reached')}else{@()})}
+    }
     if ($request.discoveryRoot) {
         $prefix = ([string]$request.discoveryRoot).TrimEnd('\') + '\'
         $found = @()
