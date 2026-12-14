@@ -64,6 +64,7 @@ try {
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         if ($window.Current.ProcessId -ne $proc.Id) { Stop-DnaCheck 'Main window owner changed' }
         $all = $window.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)
+        $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
         $inventory = @(); $limited = $false; $maximum = 500
         for ($i=0; $i -lt $all.Count; $i++) {
             if ($inventory.Count -ge $maximum) { $limited=$true; break }
@@ -73,16 +74,29 @@ try {
                 $id=[string]$c.AutomationId; $name=[string]$c.Name
                 if (!$id -and !$name) { continue }
                 $patterns=@(); $actions=@(); $observations=@()
+                $supportedIds = @($e.GetSupportedPatterns())
                 foreach ($pair in @(@('Invoke',[Windows.Automation.InvokePattern]::Pattern),@('Value',[Windows.Automation.ValuePattern]::Pattern),@('Text',[Windows.Automation.TextPattern]::Pattern),@('Selection',[Windows.Automation.SelectionPattern]::Pattern),@('SelectionItem',[Windows.Automation.SelectionItemPattern]::Pattern),@('Toggle',[Windows.Automation.TogglePattern]::Pattern),@('ExpandCollapse',[Windows.Automation.ExpandCollapsePattern]::Pattern),@('RangeValue',[Windows.Automation.RangeValuePattern]::Pattern))) {
-                    if ($e.TryGetCurrentPattern($pair[1], [ref]$null)) { $patterns += $pair[0] }
+                    if ($supportedIds -contains $pair[1]) { $patterns += $pair[0] }
                 }
                 if ($patterns -contains 'Invoke' -and $c.ControlType -eq [Windows.Automation.ControlType]::Button -and $c.IsEnabled) { $actions += 'click' }
                 if ($patterns -contains 'Value' -and $c.ControlType -eq [Windows.Automation.ControlType]::Edit) { $observations += 'value'; $actions += 'set_text' }
                 if ($c.ControlType -eq [Windows.Automation.ControlType]::Text -or $c.ControlType -eq [Windows.Automation.ControlType]::Edit) { $observations += 'text' }
                 $rid=@($e.GetRuntimeId() | ForEach-Object { [string]$_ }) -join '.'
-                $inventory += @{automation_id=$id; accessible_name=$name; control_type=$c.ControlType.ProgrammaticName; process_id=$c.ProcessId; enabled=$c.IsEnabled; is_offscreen=$c.IsOffscreen; supported_patterns=$patterns; supported_actions=$actions; supported_observations=$observations; read_only=if($patterns -contains 'Value'){$e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.IsReadOnly}else{$null}; runtime_id=$rid; evidence_type='runtime_uia'}
+                $parents=@(); $parent=$walker.GetParent($e); $depth=0
+                while ($null -ne $parent -and $depth -lt 16) {
+                    $pc=$parent.Current
+                    if ($pc.ProcessId -ne $proc.Id) { break }
+                    $parents = ,@{automation_id=[string]$pc.AutomationId; accessible_name=[string]$pc.Name; control_type=$pc.ControlType.ProgrammaticName} + $parents
+                    if ([Windows.Automation.Automation]::Compare($parent,$window)) { break }
+                    $parent=$walker.GetParent($parent); $depth++
+                }
+                $readOnly=$null
+                if ($patterns -contains 'Value') { try { $vp=$null; if ($e.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$vp)) { $readOnly=[bool]$vp.Current.IsReadOnly } } catch {} }
+                $inventory += @{automation_id=$id; accessible_name=$name; control_type=$c.ControlType.ProgrammaticName; process_id=$c.ProcessId; parent_automation_id=$(if($parents.Count){$parents[-1].automation_id}else{$null}); parent_accessible_name=$(if($parents.Count){$parents[-1].accessible_name}else{$null}); parent_control_type=$(if($parents.Count){$parents[-1].control_type}else{$null}); hierarchy=$parents + @(@{automation_id=$id; accessible_name=$name; control_type=$c.ControlType.ProgrammaticName}); window=@{automation_id=[string]$window.Current.AutomationId; accessible_name=[string]$window.Current.Name; control_type=$window.Current.ControlType.ProgrammaticName}; enabled=$c.IsEnabled; is_offscreen=$c.IsOffscreen; supported_patterns=$patterns; supported_actions=$actions; supported_observations=$observations; read_only=$readOnly; runtime_id=$rid; evidence_type='runtime_uia'}
             } catch { continue }
         }
+        $proc.Refresh()
+        if ($proc.HasExited -or $proc.StartTime.ToUniversalTime().Ticks.ToString() -ne $stamp -or $proc.Path -ne $request.expectedPath -or $proc.MainWindowHandle.ToInt64() -ne $handle.ToInt64()) { Stop-DnaCheck 'Process identity changed during inspection' }
         Finish-DnaObservation INSPECTED @{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family; controls=$inventory; complete=(!$limited); limitations=$(if($limited){@('Control limit reached')}else{@()})}
     }
     if ($request.discoveryRoot) {

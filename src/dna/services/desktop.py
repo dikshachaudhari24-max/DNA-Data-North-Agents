@@ -171,15 +171,32 @@ def candidates(root: Path) -> list[dict[str, Any]]:
     return result
 
 
-def inspect_runtime(pid: int, *, expected_path: str | None = None, expected_stamp: str | None = None) -> dict[str, Any]:
+def inspect_runtime(
+    pid: int, *, expected_path: str | None = None, expected_stamp: str | None = None
+) -> dict[str, Any]:
     """Read accessible controls from one process after validating its identity."""
     if not 0 < pid <= 2147483647:
         raise ValueError("A valid process ID is required")
-    state, detail = _bridge({"inspectPid": pid, "expectedPath": expected_path, "expectedStamp": expected_stamp})
+    if expected_path is None or expected_stamp is None:
+        state, identity = _bridge({"pid": pid})
+        if state != "READY" or not isinstance(identity, dict):
+            raise ValueError(str(identity) if isinstance(identity, str) else "Process identity unavailable")
+        expected_path = identity.get("path")
+        expected_stamp = identity.get("stamp")
+        if not expected_path or not expected_stamp:
+            raise ValueError("Process identity response is incomplete")
+    before = (expected_path, expected_stamp)
+    state, detail = _bridge(
+        {"inspectPid": pid, "expectedPath": expected_path, "expectedStamp": expected_stamp}
+    )
     if state != "INSPECTED" or not isinstance(detail, dict):
         raise ValueError(str(detail) if isinstance(detail, str) else "Runtime inspection blocked")
-    if detail.get("pid") != pid or not isinstance(detail.get("controls"), list):
+    if (detail.get("pid") != pid or detail.get("path") != before[0]
+            or detail.get("stamp") != before[1] or not isinstance(detail.get("controls"), list)):
         raise ValueError("Runtime inspection returned invalid identity")
+    state, after = _bridge({"pid": pid})
+    if state != "READY" or not isinstance(after, dict) or (after.get("path"), after.get("stamp")) != before:
+        raise ValueError("Process identity changed during runtime inspection")
     return detail
 
 
