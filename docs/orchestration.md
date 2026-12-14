@@ -1,6 +1,6 @@
 # Desktop orchestration
 
-The dashboard prepares the review before the graph. Static analysis and local input parsing supply fingerprints. Fully structured rows need no model. The optional local model proposes actions for eligible incomplete rows. Review and trust are mandatory. The user can reject a proposal before any native dispatch.
+The dashboard prepares the review before the graph. Static analysis and local input parsing supply fingerprints. The dashboard requests local intent analysis for every row before checking planning eligibility. Optional action proposals require independent expectations. Fully structured rows keep their original actions. Review and trust are mandatory. The user can reject a proposal before any native dispatch.
 
 An approved run creates a transient `AgentState` and validated `DesktopBatch`. One LangGraph invocation streams updates with tracing disabled and no desktop checkpointer. These are the five existing nodes.
 

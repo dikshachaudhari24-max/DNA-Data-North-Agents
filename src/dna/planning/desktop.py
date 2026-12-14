@@ -10,6 +10,7 @@ from pydantic import Field
 from dna.core.config import Settings
 from dna.llm.gateway import ModelGateway
 from dna.llm.models import ModelRequest
+from dna.planning.analysis import Outcome, analyze
 from dna.requirements.loader import RequirementSet
 from dna.requirements.models import Requirement, RequirementStatus
 from dna.services.desktop import ADAPTERS, unsupported
@@ -35,6 +36,8 @@ def _content_hash(requirements: RequirementSet) -> str:
 
 
 class Review(StrictModel):
+    analysis: list[Outcome] = Field(default_factory=list, max_length=500)
+    analysis_calls: int = Field(default=0, ge=0, le=10)
     content_hash: str | None = None
     source: str = Field(pattern=r"^[0-9a-f]{64}$")
     oracle: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -65,7 +68,7 @@ _ROLES = {
 _OUTPUT = _ROLES["set_text"] | {"QLabel", "Label", "Text"}
 
 
-def eligible(item: Requirement) -> bool:
+def can_apply_missing_steps(item: Requirement) -> bool:
     if (
         item.instructions
         or item.status != RequirementStatus.INCOMPLETE
@@ -92,7 +95,7 @@ def eligible(item: Requirement) -> bool:
 
 
 def apply_proposal(item: Requirement, proposal: Proposal, facts: dict[str, Any]) -> Requirement:
-    if not eligible(item):
+    if not can_apply_missing_steps(item):
         raise ValueError("An independent, unambiguous text expectation is required")
     adapter = ADAPTERS.get(facts.get("classification", ""))
     if not adapter or not facts["supported"]:
@@ -134,32 +137,45 @@ def propose(
     requirements: RequirementSet,
     facts: dict[str, Any],
     settings: Settings,
-    ready: bool,
+    ready: bool | None = None,
     prompt: str = "",
     gateway: ModelGateway | None = None,
+    *,
+    allow_proposals: bool = True,
 ) -> Review:
     proposed: dict[str, Proposal] = {}
     blocked: dict[str, str] = {}
+    gateway = gateway or ModelGateway(settings)
+    coverage, analysis_calls, analysis_ms = analyze(
+        requirements.requirements, settings, gateway, ready
+    )
     calls = 0
     elapsed = 0.0
-    for item in requirements.requirements:
-        if not eligible(item):
+    for item, outcome in zip(requirements.requirements, coverage, strict=True):
+        if not can_apply_missing_steps(item):
             continue
         key = item.requirement_id
-        if not ready or not settings.llm_enabled or not settings.security_local_only:
+        if not outcome.finding:
+            blocked[key] = outcome.diagnostics[0]
+            continue
+        if not allow_proposals:
             blocked[key] = (
                 "Structured steps needed. Verify the configured local model and request proposals."
             )
             continue
-        if not facts["supported"] or not facts.get("selectors"):
+        if not facts.get("supported") or not facts.get("selectors"):
             blocked[key] = "No supported control evidence for a proposal."
             continue
-        if calls >= settings.llm_max_calls_per_batch or elapsed >= 59000:
+        if (
+            gateway.calls_made >= settings.llm_max_calls_per_batch
+            or calls >= settings.llm_max_calls_per_batch
+            or elapsed >= 59000
+        ):
             blocked[key] = "Local planning budget exhausted."
             continue
-        gateway = gateway or ModelGateway(settings)
         context = json.dumps(
             {
+                "intent": outcome.finding.intent,
                 "instruction": prompt[:500],
                 "description": item.description[:1000],
                 "controls": dict(list(facts["selectors"].items())[:40]),
@@ -223,13 +239,15 @@ def propose(
         finally:
             elapsed += (time.monotonic() - started) * 1000
     return Review(
-        source=facts["source_fingerprint"],
+        source=facts.get("source_fingerprint", "0" * 64),
+        analysis=coverage,
+        analysis_calls=analysis_calls,
         oracle=requirements.fingerprint,
         content_hash=_content_hash(requirements),
         proposals=proposed,
         blocked=blocked,
-        calls=calls,
-        elapsed_ms=round(elapsed, 2),
+        calls=calls + analysis_calls,
+        elapsed_ms=round(elapsed + analysis_ms, 2),
     )
 
 

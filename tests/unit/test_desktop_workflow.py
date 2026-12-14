@@ -68,17 +68,30 @@ def model_review(project, overrides=None):
     settings = Settings(llm_enabled=True)
     data = {"steps": [{"action": "click", "target": "refreshNow"}], "output": "response"}
     provider = Mock()
-    provider.generate_structured.return_value = ModelResponse(
-        request_id="mock",
-        model=settings.llm_model,
-        complete=True,
-        content=json.dumps({**data, **(overrides or {})}),
-    )
+
+    def respond(request):
+        if request.task == "requirement_analysis":
+            return ModelResponse(
+                request_id=request.request_id,
+                model=settings.llm_model,
+                complete=True,
+                content=json.dumps(
+                    {"results": [{"row": 2, "intent": "interaction", "needs_clarification": False}]}
+                ),
+            )
+        return ModelResponse(
+            request_id=request.request_id,
+            model=settings.llm_model,
+            complete=True,
+            content=json.dumps({**data, **(overrides or {})}),
+        )
+
+    provider.generate_structured.side_effect = respond
     gateway = ModelGateway(settings, provider)
     requirements = load_requirements(csv)
     assert not propose(requirements, facts, settings, False, gateway=gateway).calls
     review = propose(requirements, facts, settings, True, "Check panel", gateway)
-    assert review.calls == 1, requirements
+    assert review.calls == 2 and review.analysis_calls == 1, requirements
     assert "verified" not in provider.generate_structured.call_args.args[0].user_context
     return review
 
@@ -204,3 +217,67 @@ def test_chat_without_file_over_stdio_never_invokes_native_ui(project):
     assert "Clarify" in result["requirement_results"][0]["diagnostics"][0]
     assert result["functional_report"]["oracle_after"] == review.oracle
     assert set(p.name for p in root.iterdir()) == {"panel.ui", "app.pro"}
+
+
+def test_inference_coverage_is_independent_of_execution(project):
+    from dna.llm.exceptions import ModelUnavailableError
+
+    root, path = project
+    path.write_text("id,description\na,Unclear\nb,Inspect\nc,Verify\n")
+    inputs = load_requirements(path)
+    facts = desktop.capabilities(root)
+    settings = Settings()
+    provider = Mock()
+    gateway = ModelGateway(settings, provider)
+    offline = propose(inputs, facts, settings, False, gateway=gateway)
+    assert len(offline.analysis) == 3 and offline.calls == 0
+    assert all(o.analysis_status == "MODEL_UNAVAILABLE" for o in offline.analysis)
+    provider.generate_structured.side_effect = ModelUnavailableError("private data")
+    failed = propose(inputs, facts, settings, True, gateway=gateway)
+    assert failed.calls == 1 and not failed.proposals
+    assert all(
+        o.analysis_status == "MODEL_UNAVAILABLE" and o.model_calls == 1 for o in failed.analysis
+    )
+    assert "private data" not in failed.model_dump_json()
+
+    def respond(request):
+        row = dict(row=2, intent="interaction", needs_clarification=False)
+        return ModelResponse(
+            request_id=request.request_id,
+            model=settings.llm_model,
+            complete=True,
+            content=json.dumps({"results": [row, row, {**row, "row": 4}]}),
+        )
+
+    provider.generate_structured.side_effect = respond
+    partial = propose(inputs, facts, settings, True, gateway=gateway)
+    assert [o.analysis_status for o in partial.analysis] == [
+        "INVALID_RESPONSE",
+        "INVALID_RESPONSE",
+        "COMPLETED",
+    ]
+    assert not partial.proposals
+    assert all(not item.assertions for item in resolve(partial, inputs, facts).values())
+
+
+def test_coverage_respects_gateway_budget_and_detects_wrong_model(project):
+    root, path = project
+    path.write_text("id,description\n" + "".join(f"{i},Review status\n" for i in range(10)))
+    settings = Settings(llm_max_calls_per_batch=1)
+    provider = Mock()
+    provider.generate_structured.side_effect = lambda request: ModelResponse(
+        request_id=request.request_id, model="unapproved", complete=True, content='{"results":[]}'
+    )
+    review = propose(
+        load_requirements(path),
+        desktop.capabilities(root),
+        settings,
+        True,
+        gateway=ModelGateway(settings, provider),
+    )
+    assert (
+        len(review.analysis) == 10 and provider.generate_structured.call_count == review.calls == 1
+    )
+    assert review.analysis[0].analysis_status == "INVALID_RESPONSE"
+    assert review.analysis[-1].analysis_status == "LIMIT"
+    assert not any(o.finding for o in review.analysis)

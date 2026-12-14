@@ -16,6 +16,16 @@ from dna.reporting.pdf_reporter import render_testing_report_pdf
 ROOT = Path(__file__).parents[1]
 
 
+@pytest.fixture(autouse=True)
+def offline_review(monkeypatch):
+    # Ordinary dashboard tests must not contact a developer's running Ollama.
+    from types import SimpleNamespace
+
+    from dna.llm.gateway import ModelGateway
+
+    monkeypatch.setattr(ModelGateway, "status", lambda self: SimpleNamespace(model_available=False))
+
+
 @pytest.fixture
 def dashboard_server(tmp_path: Path):
     server = DashboardHTTPServer(
@@ -893,6 +903,16 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
     def generate(self, request, schema):
         calls.append(request.task)
         assert "independent" not in request.user_context
+        if request.task == "requirement_analysis":
+            content = {
+                "results": [{"row": 2, "intent": "interaction", "needs_clarification": False}]
+            }
+            return ModelResponse(
+                request_id=request.request_id,
+                model=self.settings.llm_model,
+                content=json.dumps(content),
+                complete=True,
+            ), schema.model_validate(content)
         return ModelResponse(
             request_id=request.request_id, model=self.settings.llm_model, content="", complete=True
         ), schema.model_validate(
@@ -920,7 +940,7 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
     }
     with _post(base + "/api/requirements/preview", args) as response:
         preview = json.load(response)
-    assert preview["model_calls"] == 1
+    assert preview["model_calls"] == 2 and preview["analyzed"] == 1
     row = preview["requirements"][0]
     assert row["origin"] == "Qwen proposal" and row["assertions"][0]["expected"] == "independent"
     payload = {
@@ -944,8 +964,8 @@ def test_review_local_proposal_is_consumed_once(dashboard_server, tmp_path, monk
     final = server.library.summary(session)
     assert final["status"] == "UNKNOWN_OUTCOME"
     assert final["requirement_results"][0]["status"] == "UNKNOWN_OUTCOME"
-    assert final["functional_report"]["local_inference"]["model_calls"] == 1
-    assert len(actions) == 1 and calls == ["desktop_steps"]
+    assert final["functional_report"]["local_inference"]["model_calls"] == 2
+    assert len(actions) == 1 and calls == ["requirement_analysis", "desktop_steps"]
     assert "independent" not in json.dumps(actions)
     assert server.library.report_for_run(session)
 
@@ -1047,3 +1067,84 @@ def test_document_retention_and_cleanup_isolation(dashboard_server, tmp_path):
     assert not copies[0].exists()
     assert copies[1].read_bytes() == source.read_bytes() == before
     assert server.library.chat(other)["title"] == "Unrelated"
+
+
+def test_all_rows_reach_dashboard_analysis(dashboard_server, tmp_path, monkeypatch):
+    import csv
+
+    from dna.llm.gateway import ModelGateway
+    from dna.llm.models import ModelResponse
+
+    server, base = dashboard_server
+    project = tmp_path / "review"
+    project.mkdir()
+    (project / "panel.pro").write_text("QT += widgets")
+    with _post(base + "/api/connect", {"application": str(project)}) as r:
+        project_id = json.load(r)["project"]["project_id"]
+    source = tmp_path / "mixed.csv"
+    with source.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["requirement_id", "description", "expected", "instructions", "assertions"])
+        writer.writerow(["a", "Value 10 should be displayed when Button 1 is clicked.", "", "", ""])
+        writer.writerow(["b", "Show status", "independent", "", ""])
+        writer.writerow(["c", "The application should work properly.", "", "", ""])
+        writer.writerow(["d", "Unsupported gesture", "", '[{"action":"fly"}]', ""])
+        writer.writerow(
+            [
+                "e",
+                "Refresh",
+                "",
+                '[{"action":"click","target":"refresh"}]',
+                json.dumps(
+                    [
+                        dict(
+                            target="status",
+                            property="text",
+                            operator="equals",
+                            expected="independent",
+                        )
+                    ]
+                ),
+            ]
+        )
+        for key in "fghi":
+            writer.writerow([key, "Inspect " + key, "", "", ""])
+    submitted = []
+
+    def generate(self, request, schema):
+        assert request.task == "requirement_analysis"
+        rows = json.loads(request.user_context)
+        submitted.extend(rows)
+        content = {
+            "results": [
+                dict(row=row["row"], intent="unclear", needs_clarification=True)
+                for row in reversed(rows)
+            ]
+        }
+        return ModelResponse(
+            request_id=request.request_id,
+            model=self.settings.llm_model,
+            content=json.dumps(content),
+            complete=True,
+        ), schema.model_validate(content)
+
+    monkeypatch.setattr(ModelGateway, "generate", generate)
+    monkeypatch.setattr(
+        server, "model_status", lambda: dict(state="ready", inference_verified=True)
+    )
+    with _post(
+        base + "/api/requirements/preview", {"project_id": project_id, "path": str(source)}
+    ) as r:
+        preview = json.load(r)
+    rows = preview["requirements"]
+    assert preview["analyzed"] == len(rows) == 9
+    assert [item["requirement_id"] for item in submitted] == list("abcdefghi")
+    assert "Button 1" in submitted[0]["description"]
+    assert all(
+        row["qwen"]["qwen_analysis_completed"] and row["qwen"]["finding"]["row"] == i
+        for i, row in enumerate(rows, 2)
+    )
+    for index in (0, 2, 3):
+        assert rows[index]["adapter_status"] == "BLOCKED" and rows[index]["expected"] is None
+    assert rows[4]["assertions"][0]["expected"] == "independent"
+    assert not server._live

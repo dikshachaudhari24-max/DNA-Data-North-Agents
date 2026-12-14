@@ -445,7 +445,7 @@
     const owner = selectedChat.chat_id;
     const status = $("#stage-label");
     const previous = status.textContent;
-    const message = $("#use-ai").checked ? "Checking document and requesting eligible local proposals..." : "Checking document and project...";
+    const message = $("#use-ai").checked ? "Analyzing every requirement locally and requesting missing steps..." : "Analyzing requirements with local Qwen...";
     status.textContent = message;
     try {
       return await api("/api/requirements/preview", "POST", {
@@ -531,13 +531,15 @@
 
   async function reviewRequirements(preview, path) {
     const rows = preview.requirements.map((item) => {
-      const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value !== undefined);
-      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value != null);
+      const q = item.qwen;
+      const analysis = q ? `Qwen ${q.analysis_status} ? ${q.model_calls ? "submitted in batch " + q.batch : "no request"} ${q.finding?.intent || ""}${q.finding?.needs_clarification ? " ? clarification suggested" : ""} ${q.diagnostics.join(" ")}` : "Analysis unavailable";
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  ${analysis}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
     const issueText = preview.diagnostics.length ? `\ndocument diagnostics: ${preview.diagnostics.join("; ")}` : "";
     return reviewOracle(
-      `Review ${preview.count} parsed requirement(s) from ${path} (${preview.format}). Confirm only explicit expectations. Local planning attempts: ${preview.model_calls || 0} (${preview.inference_ms || 0} ms).`,
+      `Review ${preview.count} parsed requirement(s) from ${path} (${preview.format}). Confirm only explicit expectations. Analyzed ${preview.analyzed ?? 0} of ${preview.count}. Local model requests: ${preview.model_calls || 0} (${preview.inference_ms || 0} ms).`,
       `${rows.join("\n\n")}${extra}${issueText}\n\n${(preview.warnings || []).join("\n")}\nExtracted input\n${preview.extracted || ""}`,
     );
   }

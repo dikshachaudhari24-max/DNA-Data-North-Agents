@@ -31,7 +31,7 @@ Install the current package into the environment used by the launcher (`.\.venv\
 | DOCX | Plain body paragraphs or one simple requirements table with a header. Avoid fields, tracked changes, merged cells and rich layout. |
 | CSV and XLSX | UTF-8 CSV or one visible worksheet using the same column names. Use literal text cells for expected strings. Formula cells are rejected. Formatting is ignored. |
 
-For a deterministic line use `click <action-ID> => <output-ID> = <exact text>`, replacing the placeholders with verified AutomationIds and your expected text. For a natural-language instruction, separate the independent expectation with `=>`. If you want action proposals, verify the configured local model and select **Ask verified local Qwen** before review. Unclear lines stay unresolved at review and blocked at execution. Clarify them in chat. Use structured columns for multiple steps, text entry, or exact strings containing significant surrounding spaces.
+For a deterministic line use `click <action-ID> => <output-ID> = <exact text>`, replacing the placeholders with verified AutomationIds and your expected text. For a natural-language instruction, separate the independent expectation with `=>`. If you want action proposals, verify the configured local model and select the missing steps option before review. Unclear lines stay unresolved at review and blocked at execution. Clarify them in chat. Use structured columns for multiple steps, text entry, or exact strings containing significant surrounding spaces.
 
 Limits are 8,000 characters in chat, 5 MB per file, 200,000 extracted characters, 500 requirements and 40 columns. Office archives allow 300 parts and 12 MB uncompressed. Encrypted documents, images, legacy DOC/XLS and unsupported layouts require manual transcription or conversion. Keep the original file available until the test finishes unless you explicitly retained a copy. Parsed rows stay in memory. The approved chat, concise results and reports persist.
 
@@ -52,11 +52,24 @@ The [Qt 5.15.2 Windows provider](https://github.com/qt/qtbase/blob/v5.15.2/src/p
 
 ## Local model
 
-The approved Ollama endpoint defaults to `127.0.0.1:11434`. Use the Python environment from the Qt Creator installer. Run `dna model status` and `dna model test` or use **Verify inference**. Only `qwen3.5:4b-q4_K_M` is accepted. Missing Ollama, SDK problems, absent model, unverified inference, failed inference and readiness have separate states. A structured response must pass JSON, schema, semantic and exact-model checks. Installation and model download require confirmation and connectivity. The download estimate is 3.3 GB. No downloads are needed for deterministic rows. A row containing a description and one unambiguous exact string `expected` can receive a proposed action sequence and output ID if steps are absent. Missing expectations stay blocked. Structured rows skip inference.
+The approved Ollama endpoint defaults to `127.0.0.1:11434`. Use the Python environment from the Qt Creator installer. Run `dna model status` and `dna model test` or use **Verify inference**. Only `qwen3.5:4b-q4_K_M` is accepted. Missing Ollama, SDK problems, absent model, unverified inference, failed inference and readiness have separate states. A structured response must pass JSON, schema, semantic and exact-model checks. Installation and model download require confirmation and connectivity. The download estimate is 3.3 GB. No downloads are needed for deterministic rows. A row containing a description and one unambiguous exact string `expected` can receive a proposed action sequence and output ID if steps are absent. Missing expectations stay blocked. Structured rows keep their supplied steps and also receive intent analysis.
 
 Qwen sees bounded instruction and requirement text plus control metadata. The gateway validates a closed response with steps and one output ID. Python checks each role, unique static selector, supplied input value and the adapter contract. The reviewer sees the origin, actions, oracle, blockers, attempt count and timing. Runtime checks remain mandatory. The server holds up to 32 reviews in memory, accepts each proposal token once for its project and fingerprints, and rejects expired tokens after 15 minutes. There is no model call in the native loop. Defaults allow three attempts per review, at most 30 seconds per request and a 60-second planning budget. Unavailable or invalid proposals leave affected rows blocked.
 
 Build detection is separate. qmake features, CMake configure steps and custom commands can write outside a shadow directory. The build policies report BLOCKED because confinement cannot be guaranteed. No build tool, target program or generated harness is started by this workflow.
+
+### Requirement analysis during review
+
+Every preview submits normalized rows for local intent classification when the configured model is available. This includes unsupported, incomplete and fully structured rows, even without a selected project. DNA sends descriptions, identifiers, action and check metadata and a flag for an existing expectation. Descriptions may themselves contain values. The analysis schema allows only a source row, intent category and clarification flag. These findings are advisory. No expected value is extracted from prose in this phase.
+
+The review displays the batch number, status, intent and diagnostics for each row. A completed analysis requires a matching model response with exactly one finding for that source row. One shared request can cover up to nine rows. Per-row calls indicate participation in a request. Use the preview's `analysis_calls` and `model_calls` for distinct analysis and total requests. Availability checks do not count as inference. Missing, duplicated, malformed and unavailable responses remain explicit. Local context, time and call limits can leave rows marked `LIMIT`. Review smaller inputs in that case.
+
+Optional missing-step proposals still require verified inference, compatible controls, independent expectations and remaining request budget. Application approval remains separate. The diagnostic below posts a temporary nine-row CSV to the same dashboard preview endpoint using the installed model. Supply an absolute CSV path as an optional argument. It does not request an execution or persist a project.
+
+```powershell
+Set-Location D:\DNA
+.\.venv\Scripts\python.exe -B scripts\verify_qwen_routing.py
+```
 
 ## Retention
 

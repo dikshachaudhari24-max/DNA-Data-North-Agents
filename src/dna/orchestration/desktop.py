@@ -116,6 +116,8 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
         local_inference={
             "planner": state["planner"],
             "model_calls": review.calls,
+            "analysis_calls": review.analysis_calls,
+            "analysis": [outcome.public() for outcome in review.analysis],
             "total_inference_ms": review.elapsed_ms,
         },
     )

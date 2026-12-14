@@ -1126,8 +1126,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         typed = request.prompt if request.path is None else None
         document = extract(request.path, typed)
         requirements = document.rows
-        if requirements.diagnostics:
-            raise ValueError("Resolve conflicting input columns before approval")
+        input_issues = list(requirements.diagnostics)
+        if len({r.requirement_id for r in requirements.requirements}) != len(
+            requirements.requirements
+        ):
+            input_issues.append("Resolve duplicate requirement IDs before approval.")
         facts: dict[str, Any] = {}
         if request.project_id:
             root = Path(self.server.library.project(request.project_id)["source_path"])
@@ -1136,29 +1139,29 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if fingerprint(request.path, typed) != requirements.fingerprint:
             raise ValueError("Document changed during analysis. Review again.")
         adapter = desktop.ADAPTERS.get(facts.get("classification", ""))
-        blockers = facts.get("blockers", [])
+        blockers = [*facts.get("blockers", []), *input_issues]
         items = list(requirements.requirements)
         review_id = None
-        review = None
-        if request.project_id and facts.get("supported"):
-            if not self.server.planning_lock.acquire(blocking=False):
-                raise ValueError("Another review is being prepared")
-            try:
-                status = self.server.model_status() if request.use_ai else {}
-                review = propose(
-                    requirements,
-                    facts,
-                    self.server.settings,
-                    status.get("state") == "ready" and status.get("inference_verified") is True,
-                    request.prompt,
-                )
-            finally:
-                self.server.planning_lock.release()
-            if (
-                source_digest(root) != review.source
-                or fingerprint(request.path, typed) != review.oracle
-            ):
-                raise ValueError("Inputs changed during planning. Review again.")
+        if not self.server.planning_lock.acquire(blocking=False):
+            raise ValueError("Another review is being prepared")
+        try:
+            status = self.server.model_status()
+            verified = status.get("state") == "ready" and status.get("inference_verified") is True
+            review = propose(
+                requirements,
+                facts,
+                self.server.settings,
+                True if verified else None,
+                request.prompt,
+                allow_proposals=verified and request.use_ai and not input_issues,
+            )
+        finally:
+            self.server.planning_lock.release()
+        if fingerprint(request.path, typed) != review.oracle:
+            raise ValueError("Inputs changed during planning. Review again.")
+        if request.project_id and facts.get("supported") and not input_issues:
+            if source_digest(root) != review.source:
+                raise ValueError("Project changed during planning. Review again.")
             items = list(resolve(review, requirements, facts).values())
             review_id = uuid4().hex
             with self.server._run_lock:
@@ -1185,15 +1188,18 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "warnings": document.warnings,
                 "analysis": facts,
                 "review_id": review_id,
-                "model_calls": review.calls if review else 0,
+                "model_calls": review.calls,
+                "analysis_calls": review.analysis_calls,
+                "analyzed": sum(o.finding is not None for o in review.analysis),
                 "inference_ms": review.elapsed_ms if review else 0,
                 "fingerprint": requirements.fingerprint,
                 "count": len(requirements.requirements),
-                "diagnostics": list(requirements.diagnostics),
+                "diagnostics": input_issues,
                 "requirements": [
                     {
                         "requirement_id": item.requirement_id,
                         "description": item.description,
+                        "qwen": outcome.public(),
                         "origin": "Qwen proposal"
                         if review and item.requirement_id in review.proposals
                         else document.kind,
@@ -1213,7 +1219,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         if blockers or limitation(item)
                         else "Requires live UI",
                     }
-                    for item in items
+                    for item, outcome in zip(items, review.analysis, strict=True)
                 ],
             },
         )
