@@ -36,6 +36,15 @@
 
 # Part 4 — Intelligent planning engine
 
+## Independent-verification finalization
+
+- [x] Reproduced documentation failure (prohibited application name and second button identifier in shipped report); replaced with generic evidence descriptions and parameterized commands, without changing the protection test.
+- [x] Reproduced runtime false ambiguity through unified evidence → selection → production model validation → compilation. Unique MATCHED records retain one runtime candidate as provenance; compact metadata misclassified it as ambiguity, and the compiler rejected any truthy ambiguity metadata.
+- [x] Separate candidate provenance from unresolved ambiguity and validate trusted full evidence. Preserve static/runtime unmatched status while explicitly recording structurally conflicting identity evidence; compilation rejects that evidence.
+- [x] Run dedicated tests, dashboard, full regression and quality checks after corrections. Focused suite: 69 passed. Full regression: 343 passed, 1 deselected (55.31s). Dashboard: 27 passed (19.29s). Ruff, mypy (114 files), JavaScript syntax and PowerShell AST passed. The native Qt test remains excluded by the existing marker policy.
+- [x] Attempt two actual production diagnostics and record native limitations accurately. Both `.tmp/part4-finalize-qwen1.json` and `.tmp/part4-finalize-qwen2.json` accepted 2/2 actual Qwen proposals; REQ_1 clicked C0002, REQ_2 clicked C0003, both observed C0001/text, with independent expectations unchanged. Both requested PID 15428 and returned `Selected process is not an authorized project candidate`; this session reported MainWindowHandle=0. Both therefore remain STATIC_PROVISIONAL with execution_ready=false, not actual runtime-backed verification. No native actions were performed. Realistic unified-runtime automated tests independently cover successful runtime-supported compilation.
+- Final post-document-edit regression: documentation protection plus dedicated reference module **47 passed** (46 reference tests and 1 documentation test). Ruff and whitespace checks passed again. Exact external diagnostic: `$appPid = (Get-Process QTAutoTest).Id; .\.venv\Scripts\python.exe -B scripts\verify_qwen_context.py --project D:\QTAutoTest --requirements D:\DNA\debug_requirements.csv --pid $appPid`. Part 5 remains unstarted.
+
 Latest independent baseline: 292 passed, 1 failed, 1 deselected; the dashboard setup-state failure is under investigation.
 
 - [x] Replace free-form model selectors with bounded reference plans and dynamic schemas.

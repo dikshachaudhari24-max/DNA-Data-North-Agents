@@ -4,6 +4,8 @@ import json
 import re
 from typing import Any, cast
 
+from dna.analysis.context import correspondence_issue
+
 _ACTION_ROLES = {
     "click": {"QPushButton", "QToolButton", "QCommandLinkButton", "Button", "ToolButton"},
     "set_text": {"QLineEdit", "QTextEdit", "QPlainTextEdit", "Edit", "TextField", "TextArea"},
@@ -199,8 +201,10 @@ def select_context(
                 runtime and (not runtime.get("enabled", True) or runtime.get("is_offscreen", False))
             ),
             "status": row.get("match_status"),
+            "identity_conflict": correspondence_issue(row) == "CONFLICT",
+            "candidate_provenance": {"runtime_candidate_refs": candidate_refs},
             "ambiguity": {"runtime_candidate_refs": candidate_refs}
-            if candidate_refs or row.get("match_status") == "AMBIGUOUS"
+            if correspondence_issue(row) == "AMBIGUOUS"
             else None,
         }
 
@@ -256,7 +260,7 @@ def select_context(
             "semantic_complete": not missing_roles,
             "missing_required_evidence": missing_roles,
             "unresolved_ambiguity": any(
-                controls[i].get("match_status") == "AMBIGUOUS" for i in chosen
+                correspondence_issue(controls[i]) == "AMBIGUOUS" for i in chosen
             ),
             "optional_evidence_excluded": max(
                 0,

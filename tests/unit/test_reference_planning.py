@@ -383,8 +383,10 @@ def test_production_multi_step_multiple_observations(case):
                 {"action": "click", "target": "Calculate"},
             ]
             catalog = data["controls"]
+
             def ref(label):
                 return next(c["ref"] for c in catalog if c["label"].lower() == label)
+
             content = {
                 "steps": [
                     {"action": "set_text", "target_ref": ref("quantity"), "value": "5"},
@@ -416,7 +418,131 @@ def test_missing_evidence_and_invalid_click_input(case):
     plan.steps[0] = plan.steps[0].model_copy(update={"value": "73"})
     with pytest.raises(refs.PlanningError, match="Click cannot"):
         compile_case(case, selection, plan, identity)
+
     case[2][0]["target"] = "Nonexistent"
     selection, plan, identity = prepare(case)
     with pytest.raises(refs.PlanningError, match="evidence is missing"):
         compile_case(case, selection, plan, identity)
+
+
+@pytest.mark.parametrize("mode", ["matched", "multiple", "hierarchy", "disabled", "unsupported"])
+def test_unified_runtime_production_compilation(tmp_path, mode):
+    from unittest.mock import Mock
+
+    from dna.analysis.context import build_application_context
+    from dna.core.config import Settings
+    from dna.llm.gateway import ModelGateway
+    from dna.llm.models import ModelResponse
+    from dna.planning.desktop import propose, resolve
+    from dna.requirements.loader import RequirementSet
+
+    item = Requirement(
+        requirement_id="dispatch",
+        description="Click Send and verify output",
+        source_file="fixture",
+        source_row=2,
+        status=RequirementStatus.INCOMPLETE,
+        assertions=(
+            {"target": "result", "property": "text", "operator": "equals", "expected": "Delivered"},
+        ),
+    )
+    sources, lives = [], []
+    for name, label, qt, role in [
+        ("send", "Send", "QPushButton", "Button"),
+        ("result", "Waiting", "QLabel", "Text"),
+    ]:
+        sources.append(
+            {
+                "object_name": name,
+                "declared_text": label,
+                "qt_class": qt,
+                "hierarchy": ["Dispatch", "panel", name],
+                "owning_window": "Dispatch",
+            }
+        )
+        lives.append(
+            {
+                "automation_id": f"Dispatch.panel.{name}",
+                "accessible_name": label,
+                "control_type": f"ControlType.{role}",
+                "parent_automation_id": "Dispatch.panel",
+                "window": {"automation_id": "Dispatch"},
+                "hierarchy": [{"automation_id": "Dispatch"}, {"automation_id": "Dispatch.panel"}],
+                "runtime_id": name,
+                "process_id": 7,
+                "enabled": True,
+                "is_offscreen": False,
+                "supported_actions": ["click"] if role == "Button" else [],
+                "supported_observations": ["text"] if role == "Text" else [],
+                "evidence_type": "runtime_uia",
+            }
+        )
+    if mode == "multiple":
+        lives.append({**lives[0], "runtime_id": "duplicate"})
+    elif mode == "hierarchy":
+        lives[0]["parent_automation_id"] = "Other.panel"
+    elif mode == "disabled":
+        lives[0]["enabled"] = False
+    elif mode == "unsupported":
+        lives[0]["supported_actions"] = []
+    exe = tmp_path / "dispatch.exe"
+    exe.write_text("")
+    facts = {
+        "project": str(tmp_path),
+        "source_fingerprint": "a" * 64,
+        "complete": True,
+        "supported": True,
+        "classification": "Qt Widgets",
+        "actions": ["click"],
+        "selectors": {r["object_name"]: r["qt_class"] for r in sources},
+        "control_inventory": sources,
+    }
+    facts["application_context"] = build_application_context(
+        tmp_path,
+        facts,
+        {"path": str(exe), "pid": 7, "stamp": "one", "complete": True, "controls": lives},
+    )
+    requirements = RequirementSet(None, "e" * 64, (item,), (), {})
+    settings, provider = Settings(), Mock()
+
+    def respond(request):
+        if request.task == "requirement_analysis":
+            body = {"results": [{"row": 2, "intent": "interaction", "needs_clarification": False}]}
+        else:
+            catalog = json.loads(request.user_context)["controls"]
+            body = {
+                "steps": [
+                    {
+                        "action": "click",
+                        "target_ref": next(r["ref"] for r in catalog if r["actions"]),
+                    }
+                ],
+                "observations": [
+                    {
+                        "property": "text",
+                        "target_ref": next(r["ref"] for r in catalog if r["observations"]),
+                    }
+                ],
+            }
+        return ModelResponse(
+            request_id=request.request_id,
+            model=settings.llm_model,
+            content=json.dumps(body),
+            complete=True,
+        )
+
+    provider.generate_structured.side_effect = respond
+    review = propose(requirements, facts, settings, True, gateway=ModelGateway(settings, provider))
+    if mode == "matched":
+        assert all(
+            r["match_status"] == "MATCHED" and len(r["runtime_candidates"]) == 1
+            for r in facts["application_context"]["controls"]
+        )
+        assert review.proposals, review.proposal_diagnostics
+        assert review.proposal_diagnostics["dispatch"]["runtime_readiness"] == "RUNTIME_SUPPORTED"
+        assert review.proposal_diagnostics["dispatch"]["execution_ready"] is False
+        compiled = resolve(review, requirements, facts)["dispatch"]
+        assert compiled.instructions[0]["target"] == "send"
+        assert compiled.assertions[0]["expected"] == "Delivered"
+    else:
+        assert not review.proposals, mode

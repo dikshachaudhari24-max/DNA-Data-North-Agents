@@ -1,5 +1,15 @@
 # Part 4 implementation and verification
 
+## Independent-verification corrections
+
+The runtime-backed production regression reproduced a false ambiguity rejection: unified evidence retained one runtime candidate for a uniquely matched control, selection placed that provenance in an ambiguity field, and compilation rejected the truthy field. Candidate provenance now has its own compact field. Selection and compilation share full-evidence correspondence checks, preserving rejection of multiple candidates, contradictory matches and structural conflicts. Unmatched static evidence retains its classification and records identity conflicts explicitly; conflicting evidence cannot compile as a provisional proposal.
+
+The shipped-documentation protection test also reproduced a failure caused by local reference-specific names in this report. Those names were removed from shipped documentation; generic architecture, results and parameterized verification commands remain. The test and its scope are unchanged. Reference-specific diagnostic artifacts remain in the existing local `.tmp` directory.
+
+After correction, the complete regression passed **343 tests, with 1 native Qt test deselected**. The focused reference/context/selection/documentation run passed **69 tests**, including five new realistic unified-runtime production cases. Dashboard passed **27 tests**. Ruff, mypy (114 source files), JavaScript syntax and PowerShell parsing passed. The mocked runtime production case verifies accepted runtime-supported compilation with preserved expectations and no execution authority; actual native inspection remains unavailable in this agent session.
+
+Both post-correction actual Qwen diagnostics accepted 2/2 proposals, but both reported an unauthorized visible-process candidate and used `STATIC_PROVISIONAL` fallback with `execution_ready: false`. Their local artifacts are `.tmp/part4-finalize-qwen1.json` and `.tmp/part4-finalize-qwen2.json`. The final documentation/reference module rerun passed 47 tests; whitespace checks also passed. These outcomes do not establish live runtime-backed verification.
+
 ## Production architecture
 
 `planning/desktop.propose` still sends every ingested requirement through the existing Qwen analysis pathway. Independent interpretation supplies expectations and action inputs. The new `planning/references.py` builds a request-specific catalog, supplies a constrained JSON schema through the existing gateway and Ollama `format` parameter, validates model references semantically, and compiles inspected evidence into the existing desktop requirement representation. `apply_proposal` independently checks the compiled adapter targets and preserves the oracle.
@@ -42,11 +52,11 @@ Two independent calls to the production diagnostic used `qwen3.5:4b-q4_K_M`, con
 }
 ```
 
-For this snapshot only, trusted evidence resolved C0002 to `pushButton`, C0003 to `pushButton_2`, and C0001 to `outputLabel`. Independent expected values remained `10` and `20`. These reference-application identifiers occur only in diagnostic evidence and fixtures, not production planning rules.
+For this snapshot only, trusted evidence resolved C0002 to the first inspected button, C0003 to the second inspected button, and C0001 to the inspected output control. Independent expected values remained `10` and `20`. These reference-application identifiers occur only in diagnostic evidence and fixtures, not production planning rules.
 
 Each complete request estimated 68 system + 76 request context + 202 dynamic schema + 64 provider overhead + 768 output = **1178/2048 tokens**. These are estimates, not measured tokenizer counts. Schemas and exact parsed responses are retained by the diagnostic.
 
-The PID-based second run returned `Selected process is not an authorized project candidate` for PID 15428. `Get-Process QTAutoTest` reported `MainWindowHandle=0`. The diagnostic therefore used its explicit static fallback and reported `STATIC_PROVISIONAL`. These runs verify actual reference-based model inference, not live runtime execution or general model reliability. No target actions were executed. Local raw artifacts are `.tmp/part4-qwen-1.json` and `.tmp/part4-qwen-2.json`.
+The PID-based second run returned `Selected process is not an authorized project candidate` for PID 15428. `Get-Process -Name $processName` reported `MainWindowHandle=0`. The diagnostic therefore used its explicit static fallback and reported `STATIC_PROVISIONAL`. These runs verify actual reference-based model inference, not live runtime execution or general model reliability. No target actions were executed. Local raw artifacts are `.tmp/part4-qwen-1.json` and `.tmp/part4-qwen-2.json`.
 
 ## Changed files
 
@@ -68,9 +78,12 @@ $testTemp = Join-Path $env:LOCALAPPDATA ("DNA-tests-" + [guid]::NewGuid().ToStri
 node --check src/dna/dashboard/static/dashboard.js
 git diff --check
 
-$appPid = (Get-Process QTAutoTest).Id
+$processName = Read-Host "Visible application process name"
+$projectPath = Read-Host "Authorized project directory"
+$requirementsPath = Read-Host "Requirements CSV path"
+$appPid = (Get-Process -Name $processName).Id
 .\.venv\Scripts\python.exe -B scripts\verify_qwen_context.py `
-  --project D:\QTAutoTest --requirements D:\DNA\debug_requirements.csv --pid $appPid
+  --project "$projectPath" --requirements "$requirementsPath" --pid $appPid
 ```
 
 To opt into the excluded native regression explicitly, run:

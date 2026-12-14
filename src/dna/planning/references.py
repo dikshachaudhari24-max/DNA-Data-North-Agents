@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from dna.analysis.context import correspondence_issue
 from dna.analysis.selection import select_context
 from dna.requirements.models import Requirement
 from dna.testing.models import StrictModel
@@ -189,10 +190,11 @@ def compile_plan(
             raise PlanningError(
                 "INVALID_MODEL_RESPONSE", "Reference is outside the required semantic role."
             )
-        row = selected[ref]
         evidence = selection["evidence_index"][ref]
-        if row.get("ambiguity") or row.get("status") == "AMBIGUOUS":
+        if correspondence_issue(evidence) == "AMBIGUOUS":
             raise PlanningError("AMBIGUOUS_CONTROL", "Control correspondence is ambiguous.")
+        if correspondence_issue(evidence) == "CONFLICT":
+            raise PlanningError("INSUFFICIENT_EVIDENCE", "Control identity evidence conflicts.")
         runtime = evidence.get("runtime") or {}
         if runtime:
             if runtime.get("enabled") is False or runtime.get("is_offscreen") is True:

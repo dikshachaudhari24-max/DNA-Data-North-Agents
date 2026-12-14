@@ -26,6 +26,27 @@ def _role(qt_class: str | None) -> str | None:
     return roles.get(qt_class or "")
 
 
+def correspondence_issue(record: dict[str, Any]) -> str | None:
+    """Classify retained identity evidence, independently of compact display metadata."""
+    status = record.get("match_status")
+    candidates = record.get("runtime_candidates", [])
+    if status == "AMBIGUOUS" or len(candidates) > 1:
+        return "AMBIGUOUS"
+    if status == "CONFLICT" or record.get("identity_conflict"):
+        return "CONFLICT"
+    if status == "MATCHED":
+        source, runtime = record.get("static"), record.get("runtime")
+        if not source or not runtime or candidates and candidates[0] != runtime:
+            return "CONFLICT"
+        if (
+            source.get("hierarchy")
+            and runtime.get("hierarchy")
+            and not _candidates(source, [runtime])
+        ):
+            return "CONFLICT"
+    return None
+
+
 def _path(control: dict[str, Any], static: bool) -> tuple[str, ...]:
     if static:
         return tuple(str(v) for v in control.get("hierarchy", []) if v)
@@ -154,6 +175,20 @@ def build_application_context(
                 match_status="AMBIGUOUS",
                 match_reasons=[why for _, why in matches],
                 uncertainty=["Multiple static or runtime controls may share this identity."],
+            )
+        elif (
+            source.get("object_name")
+            and _role(source.get("qt_class"))
+            and any(
+                source.get("object_name") == (live.get("automation_id") or "").rsplit(".", 1)[-1]
+                for live in lives
+            )
+        ):
+            record.update(
+                identity_conflict=True,
+                uncertainty=[
+                    "Runtime identity resembles this declaration but structural evidence conflicts."
+                ],
             )
         controls.append(record)
     matched_indices = {
