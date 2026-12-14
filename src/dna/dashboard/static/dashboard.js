@@ -450,6 +450,7 @@
     try {
       return await api("/api/requirements/preview", "POST", {
         path, project_id: selectedProject.project_id,
+        process_id: $("#process-id").value ? Number($("#process-id").value) : null,
         use_ai: $("#use-ai").checked, prompt: $("#prompt").value.trim(),
       });
     } finally {

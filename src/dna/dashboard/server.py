@@ -28,7 +28,9 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError, field_validator
 
+from dna.analysis.context import build_application_context
 from dna.analysis.desktop import digest as source_digest
+from dna.analysis.selection import select_context
 from dna.core.config import Settings
 from dna.core.exceptions import PathValidationError
 from dna.dashboard.library import DashboardLibrary, dashboard_settings
@@ -47,6 +49,7 @@ from dna.requirements.documents import FORMATS, extract, fingerprint, load_oracl
 from dna.requirements.loader import MAX_REQUIREMENTS_BYTES
 from dna.security.path_guard import ensure_within
 from dna.services import desktop
+from dna.services.desktop import inspect_project_runtime
 from dna.testing.models import StrictModel
 
 _STATIC_ROOT = Path(__file__).with_name("static").resolve()
@@ -114,6 +117,7 @@ class DashboardRequirementsPreviewRequest(StrictModel):
     prompt: str = Field("", max_length=8000)
     _plain_prompt = field_validator("prompt")(_conversation)
     project_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    process_id: int | None = Field(None, strict=True, gt=0, le=2147483647)
     path: Path | None = None
 
     @field_validator("path")
@@ -1143,10 +1147,45 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             root = Path(self.server.library.project(request.project_id)["source_path"])
             _check_project_root(root, self.server.library.data_root)
             facts = desktop.capabilities(root)
+            runtime = None
+            runtime_error = None
+            if request.process_id:
+                try:
+                    runtime = inspect_project_runtime(root, request.process_id)
+                except (OSError, ValueError) as exc:
+                    runtime_error = str(exc)
+            facts["application_context"] = build_application_context(root, facts, runtime)
+            facts["context_process_id"] = request.process_id if runtime is not None else None
+            facts["context_runtime_error"] = runtime_error
         if fingerprint(request.path, typed) != requirements.fingerprint:
             raise ValueError("Document changed during analysis. Review again.")
         adapter = desktop.ADAPTERS.get(facts.get("classification", ""))
         blockers = [*facts.get("blockers", []), *input_issues]
+        context_diagnostics = None
+        if facts.get("application_context"):
+            selected = select_context(
+                " ".join(row.description for row in requirements.requirements),
+                facts["application_context"],
+                context_limit=self.server.settings.llm_context_length,
+                output_budget=self.server.settings.llm_max_output_tokens,
+            )
+            context_diagnostics = {
+                **selected["diagnostics"],
+                "static_status": "complete" if facts["complete"] else "partial",
+                "runtime_status": (
+                    "complete"
+                    if facts["application_context"]["runtime_complete"]
+                    else "not selected during preview"
+                    if not request.process_id
+                    else "unavailable"
+                ),
+                "matched_count": facts["application_context"]["matched_count"],
+                "ambiguous_count": facts["application_context"]["ambiguous_count"],
+                "static_only_count": facts["application_context"]["static_only_count"],
+                "runtime_only_count": facts["application_context"]["runtime_only_count"],
+                "limitations": facts["application_context"]["limitations"],
+                "runtime_error": facts.get("context_runtime_error"),
+            }
         review_id = None
         if not self.server.planning_lock.acquire(blocking=False):
             raise ValueError("Another review is being prepared")
@@ -1204,6 +1243,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "fingerprint": requirements.fingerprint,
                 "count": len(requirements.requirements),
                 "diagnostics": input_issues,
+                "application_context": context_diagnostics,
                 "requirements": [
                     {
                         "requirement_id": item.requirement_id,
@@ -1331,6 +1371,22 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         "Proposal expired or belongs to another project. Review again."
                     )
                 approval = entry[2]
+                if approval.application_context_fingerprint:
+                    if (
+                        approval.context_process_id
+                        and approval.context_process_id != data.process_id
+                    ):
+                        raise ValueError(
+                            "Selected process changed since application context review"
+                        )
+                    runtime_context = (
+                        inspect_project_runtime(root, data.process_id)
+                        if approval.context_process_id
+                        else None
+                    )
+                    capability["application_context"] = build_application_context(
+                        root, capability, runtime_context
+                    )
             else:
                 raise ValueError("Preview and confirm the requirements before running.")
             resolve(approval, parsed, capability)

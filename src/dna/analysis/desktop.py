@@ -248,6 +248,7 @@ class Findings:
                     raise ValueError("invalid UI form")
                 self.widgets = True
                 self.add("screens", Path(path).stem, path)
+
                 def property_text(widget: ET.Element, *names: str) -> str | None:
                     for prop in widget.findall("property"):
                         if prop.get("name") in names:
@@ -261,24 +262,30 @@ class Findings:
                     name = widget.get("name")
                     valid_name = name if name and re.fullmatch(IDENT, name) else None
                     chain = [*ancestors, valid_name] if valid_name else ancestors
-                    owner = valid_name if kind in {"QMainWindow", "QDialog", "QWidget"} and not ancestors else window
+                    owner = (
+                        valid_name
+                        if kind in {"QMainWindow", "QDialog", "QWidget"} and not ancestors
+                        else window
+                    ) or window
                     if re.fullmatch(IDENT, kind):
                         self.add("controls", kind, path)
                         if valid_name:
                             self.control(valid_name, kind, path)
                         if len(self.control_inventory) < 1024:
-                            self.control_inventory.append({
-                                "object_name": valid_name,
-                                "qt_class": kind,
-                                "declared_text": property_text(widget, "text", "title"),
-                                "accessible_name": property_text(widget, "accessibleName"),
-                                "placeholder_text": property_text(widget, "placeholderText"),
-                                "parent": ancestors[-1] if ancestors else None,
-                                "hierarchy": chain,
-                                "owning_window": owner or None,
-                                "source_file": path,
-                                "evidence_type": "static_ui",
-                            })
+                            self.control_inventory.append(
+                                {
+                                    "object_name": valid_name,
+                                    "qt_class": kind,
+                                    "declared_text": property_text(widget, "text", "title"),
+                                    "accessible_name": property_text(widget, "accessibleName"),
+                                    "placeholder_text": property_text(widget, "placeholderText"),
+                                    "parent": ancestors[-1] if ancestors else None,
+                                    "hierarchy": chain,
+                                    "owning_window": owner or None,
+                                    "source_file": path,
+                                    "evidence_type": "static_ui",
+                                }
+                            )
                     for child in widget.findall("widget"):
                         walk(child, chain, owner)
                     for layout in widget.findall("layout"):

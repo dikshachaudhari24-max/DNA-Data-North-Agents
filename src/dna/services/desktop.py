@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from dna.analysis.analyzer import resource_hints
 from dna.analysis.desktop import digest, inspect_project
@@ -167,7 +167,7 @@ def candidates(root: Path) -> list[dict[str, Any]]:
     for item in found:
         exe = Path(item["path"])
         if exe.is_file() and exe.resolve(strict=True).is_relative_to(root):
-            result.append({"pid": int(item["pid"]), "name": exe.name})
+            result.append({"pid": int(item["pid"]), "name": exe.name, "path": str(exe)})
     return result
 
 
@@ -180,9 +180,13 @@ def inspect_runtime(
     if expected_path is None or expected_stamp is None:
         state, identity = _bridge({"pid": pid})
         if state != "READY" or not isinstance(identity, dict):
-            raise ValueError(str(identity) if isinstance(identity, str) else "Process identity unavailable")
-        expected_path = identity.get("path")
-        expected_stamp = identity.get("stamp")
+            raise ValueError(
+                str(identity) if isinstance(identity, str) else "Process identity unavailable"
+            )
+        if expected_path is not None and identity.get("path") != expected_path:
+            raise ValueError("Process executable is outside the authorized project")
+        expected_path = expected_path or identity.get("path")
+        expected_stamp = expected_stamp or identity.get("stamp")
         if not expected_path or not expected_stamp:
             raise ValueError("Process identity response is incomplete")
     before = (expected_path, expected_stamp)
@@ -191,42 +195,92 @@ def inspect_runtime(
     )
     if state != "INSPECTED" or not isinstance(detail, dict):
         raise ValueError(str(detail) if isinstance(detail, str) else "Runtime inspection blocked")
-    if (detail.get("pid") != pid or detail.get("path") != before[0]
-            or detail.get("stamp") != before[1] or not isinstance(detail.get("controls"), list)):
+    if (
+        detail.get("pid") != pid
+        or detail.get("path") != before[0]
+        or detail.get("stamp") != before[1]
+        or not isinstance(detail.get("controls"), list)
+    ):
         raise ValueError("Runtime inspection returned invalid identity")
     required = {
-        "automation_id": str, "accessible_name": str, "control_type": str,
-        "process_id": int, "parent_automation_id": (str, type(None)),
-        "parent_accessible_name": (str, type(None)), "parent_control_type": (str, type(None)),
-        "hierarchy": list, "window": dict, "enabled": bool, "is_offscreen": bool,
-        "supported_patterns": list, "supported_actions": list,
-        "supported_observations": list, "read_only": (bool, type(None)),
-        "runtime_id": str, "evidence_type": str,
+        "automation_id": str,
+        "accessible_name": str,
+        "control_type": str,
+        "process_id": int,
+        "parent_automation_id": (str, type(None)),
+        "parent_accessible_name": (str, type(None)),
+        "parent_control_type": (str, type(None)),
+        "hierarchy": list,
+        "window": dict,
+        "enabled": bool,
+        "is_offscreen": bool,
+        "supported_patterns": list,
+        "supported_actions": list,
+        "supported_observations": list,
+        "read_only": (bool, type(None)),
+        "runtime_id": str,
+        "evidence_type": str,
     }
     for descriptor in detail["controls"]:
         if not isinstance(descriptor, dict) or any(
-            key not in descriptor or not isinstance(descriptor[key], kind)
+            key not in descriptor or not isinstance(descriptor[key], cast(Any, kind))
             for key, kind in required.items()
         ):
             raise ValueError("Runtime inspection returned a malformed control descriptor")
+        if len(descriptor["hierarchy"]) > 16 or any(
+            len(descriptor[key]) > 512 for key in ("automation_id", "accessible_name", "runtime_id")
+        ):
+            raise ValueError("Runtime inspection exceeded hierarchy or metadata limits")
         if descriptor["process_id"] != pid or descriptor["evidence_type"] != "runtime_uia":
             raise ValueError("Runtime control ownership or evidence is invalid")
         if not all(
             isinstance(node, dict)
-            and all(isinstance(node.get(key), str) for key in ("automation_id", "accessible_name", "control_type"))
+            and all(
+                isinstance(node.get(key), str)
+                for key in ("automation_id", "accessible_name", "control_type")
+            )
             for node in descriptor["hierarchy"]
         ):
             raise ValueError("Runtime control hierarchy is malformed")
-        if not all(isinstance(value, str) for key in ("automation_id", "accessible_name", "runtime_id") for value in [descriptor[key]]):
+        if not all(
+            isinstance(value, str)
+            for key in ("automation_id", "accessible_name", "runtime_id")
+            for value in [descriptor[key]]
+        ):
             raise ValueError("Runtime control identifiers are malformed")
-        if not all(isinstance(value, str) for key in ("supported_patterns", "supported_actions", "supported_observations") for value in descriptor[key]):
+        if not all(
+            isinstance(value, str)
+            for key in ("supported_patterns", "supported_actions", "supported_observations")
+            for value in descriptor[key]
+        ):
             raise ValueError("Runtime capability metadata is malformed")
-    if not isinstance(detail.get("complete"), bool) or not isinstance(detail.get("limitations"), list):
+    if not isinstance(detail.get("complete"), bool) or not isinstance(
+        detail.get("limitations"), list
+    ):
         raise ValueError("Runtime inspection completeness metadata is malformed")
+    if len(detail["controls"]) > 500 or any(
+        not isinstance(x, str) or len(x) > 256 for x in detail["limitations"]
+    ):
+        raise ValueError("Runtime inspection exceeded bounded inventory limits")
     state, after = _bridge({"pid": pid})
-    if state != "READY" or not isinstance(after, dict) or (after.get("path"), after.get("stamp")) != before:
+    if (
+        state != "READY"
+        or not isinstance(after, dict)
+        or (after.get("path"), after.get("stamp")) != before
+    ):
         raise ValueError("Process identity changed during runtime inspection")
     return detail
+
+
+def inspect_project_runtime(root: Path, pid: int) -> dict[str, Any]:
+    """Authorize a PID against the canonical selected project before reading UIA."""
+    project = root.resolve(strict=True)
+    if not project.is_dir():
+        raise ValueError("Project directory required")
+    authorized = next((item for item in candidates(project) if item["pid"] == pid), None)
+    if authorized is None:
+        raise ValueError("Selected process is not an authorized project candidate")
+    return inspect_runtime(pid, expected_path=authorized["path"])
 
 
 def requested_ids(prompt: str, requirements: Any) -> list[str]:
@@ -268,9 +322,14 @@ def execute(
     selected = set(record.get("selected_ids", []))
     items = requirements.requirements
     if review is not None:
+        from dna.analysis.context import build_application_context
         from dna.planning.desktop import resolve
 
-        items = tuple(resolve(review, requirements, capabilities(root)).values())
+        facts = capabilities(root)
+        runtime_context = inspect_project_runtime(root, pid) if review.context_process_id else None
+        if review.application_context_fingerprint:
+            facts["application_context"] = build_application_context(root, facts, runtime_context)
+        items = tuple(resolve(review, requirements, facts).values())
     planned = [row for row in items if not selected or row.requirement_id in selected]
     issue = ""
     identity: dict[str, Any] = {}

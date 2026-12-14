@@ -90,6 +90,8 @@ def test_langgraph_compiles_streams_and_runs_one_bounded_batch(tmp_path: Path) -
     result = asyncio.run(execute())
     assert result["status"] == "COMPLETED"
     assert result["planner"] == "deterministic"
+    assert result["inspection"]["application_context"]["runtime_complete"] is False
+    assert result["inspection"]["application_context"]["static_count"] == 0
     assert [name for name, _ in client.calls] == [
         "inspect_application",
         "execute_requirement_batch",

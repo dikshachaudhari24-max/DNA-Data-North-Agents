@@ -65,13 +65,17 @@ try {
         if ($window.Current.ProcessId -ne $proc.Id) { Stop-DnaCheck 'Main window owner changed' }
         $all = $window.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)
         $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-        $inventory = @(); $limited = $false; $maximum = 500
+        $inventory = @(); $limited = $false; $metadataLimited = $false; $timedOut = $false; $maximum = 500
+        $deadline = [DateTime]::UtcNow.AddSeconds(6)
         for ($i=0; $i -lt $all.Count; $i++) {
+            if ([DateTime]::UtcNow -ge $deadline) { $timedOut=$true; break }
             if ($inventory.Count -ge $maximum) { $limited=$true; break }
             try {
                 $e=$all.Item($i); $c=$e.Current
                 if ($c.ProcessId -ne $proc.Id -or $c.ControlType -eq [Windows.Automation.ControlType]::Custom) { continue }
                 $id=[string]$c.AutomationId; $name=[string]$c.Name
+                if ($id.Length -gt 512) { $metadataLimited=$true; continue }
+                if ($name.Length -gt 512) { $name=$name.Substring(0,512); $metadataLimited=$true }
                 if (!$id -and !$name) { continue }
                 $patterns=@(); $actions=@(); $observations=@()
                 $supportedIds = @($e.GetSupportedPatterns())
@@ -99,7 +103,9 @@ try {
         if ($proc.HasExited -or $proc.StartTime.ToUniversalTime().Ticks.ToString() -ne $stamp -or $proc.Path -ne $request.expectedPath -or $proc.MainWindowHandle.ToInt64() -ne $handle.ToInt64()) { Stop-DnaCheck 'Process identity changed during inspection' }
         $limitations = [System.Collections.Generic.List[string]]::new()
         if ($limited) { $limitations.Add('Control limit reached') }
-        Finish-DnaObservation INSPECTED @{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family; controls=@($inventory); complete=(!$limited); limitations=@($limitations.ToArray())}
+        if ($timedOut) { $limitations.Add('Runtime inspection time limit reached') }
+        if ($metadataLimited) { $limitations.Add('Runtime metadata size limit reached') }
+        Finish-DnaObservation INSPECTED @{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); qt=$modules[0].FileVersionInfo.FileVersion; major=$major; module=$family; controls=@($inventory); complete=(!$limited -and !$timedOut -and !$metadataLimited); limitations=@($limitations.ToArray())}
     }
     if ($request.discoveryRoot) {
         $prefix = ([string]$request.discoveryRoot).TrimEnd('\') + '\'

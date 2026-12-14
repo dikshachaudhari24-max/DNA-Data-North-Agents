@@ -14,6 +14,7 @@ from uuid import uuid4
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from dna.analysis.context import build_application_context
 from dna.core.config import Settings
 from dna.mcp_server.client import DNAClient
 from dna.orchestration.events import event
@@ -144,6 +145,9 @@ def build_graph(
                 "Mixed Qt project",
             }:
                 raise ValueError("Project does not contain a supported Qt application")
+            inventory["application_context"] = build_application_context(
+                Path(state["project"]), inventory
+            )
             item = event(
                 state["run_id"],
                 "APPLICATION_INSPECTED",

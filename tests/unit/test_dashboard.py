@@ -813,6 +813,10 @@ def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, m
             base + "/api/requirements/preview", {"path": str(source), "project_id": pid}
         ) as response:
             preview = json.load(response)
+        context_report = preview["application_context"]
+        assert context_report["static_status"] in {"complete", "partial"}
+        assert context_report["runtime_status"] == "not selected during preview"
+        assert "available_tokens" in context_report
         with pytest.raises(HTTPError):
             _post(
                 base + f"/api/chats/{chat}/attachments",
@@ -1114,7 +1118,10 @@ def test_all_rows_reach_dashboard_analysis(dashboard_server, tmp_path, monkeypat
 
     def generate(self, request, schema):
         assert request.task == "requirement_analysis"
-        rows = json.loads(request.user_context)
+        decoded = json.loads(request.user_context)
+        rows = decoded["requirements"] if isinstance(decoded, dict) else decoded
+        if isinstance(decoded, dict):
+            assert decoded["application_context_is_untrusted_data"] is True
         submitted.extend(rows)
         content = {
             "results": [

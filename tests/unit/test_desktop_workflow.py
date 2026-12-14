@@ -97,6 +97,69 @@ def model_review(project, overrides=None):
     return review
 
 
+def test_production_proposal_receives_selected_application_context(project):
+    root, csv = project
+    facts = desktop.capabilities(root)
+    facts["application_context"] = {
+        "fingerprint": "f" * 64,
+        "controls": [
+            {
+                "static": {
+                    "object_name": "refreshNow",
+                    "qt_class": "QPushButton",
+                    "declared_text": "Refresh",
+                },
+                "runtime": {
+                    "automation_id": "mainWindow.panel.refreshNow",
+                    "accessible_name": "Observed refresh",
+                },
+                "runtime_candidates": [],
+                "match_status": "MATCHED",
+                "uncertainty": [],
+            }
+        ],
+    }
+    settings = Settings(llm_enabled=True)
+    requests = []
+    provider = Mock()
+
+    def respond(request):
+        requests.append(request)
+        content = (
+            {"results": [{"row": 2, "intent": "interaction", "needs_clarification": False}]}
+            if request.task == "requirement_analysis"
+            else {"steps": [{"action": "click", "target": "refreshNow"}], "output": "response"}
+        )
+        return ModelResponse(
+            request_id=request.request_id,
+            model=settings.llm_model,
+            complete=True,
+            content=json.dumps(content),
+        )
+
+    provider.generate_structured.side_effect = respond
+    review = propose(
+        load_requirements(csv),
+        facts,
+        settings,
+        True,
+        "Refresh panel",
+        ModelGateway(settings, provider),
+    )
+    assert review.proposals
+    analysis_request = next(item for item in requests if item.task == "requirement_analysis")
+    assert "Observed refresh" in analysis_request.user_context
+    assert '"expected":"verified"' not in analysis_request.user_context
+    request = next(item for item in requests if item.task == "desktop_steps")
+    assert "Observed refresh" in request.user_context
+    assert "refreshNow" in request.user_context
+    assert "verified" not in request.user_context
+    assert review.application_context_fingerprint == facts["application_context"]["fingerprint"]
+    facts["application_context"]["fingerprint"] = "0" * 64
+    with pytest.raises(ValueError, match="Application context changed"):
+        resolve(review, load_requirements(csv), facts)
+
+
 @pytest.mark.parametrize(
     "override",
     [

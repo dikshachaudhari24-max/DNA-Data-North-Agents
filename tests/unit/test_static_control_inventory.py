@@ -5,8 +5,19 @@ from dna.analysis.desktop import inspect_project
 
 def test_ui_inventory_retains_metadata_and_duplicate_names(tmp_path: Path):
     (tmp_path / "app.pro").write_text("QT += widgets\n")
-    (tmp_path / "first.ui").write_text('''<ui><widget class="QMainWindow" name="First"><widget class="QWidget" name="panel"><layout class="QVBoxLayout" name="layout"><item><widget class="QPushButton" name="submitButton"><property name="text"><string>Send</string></property><property name="accessibleName"><string>Submit form</string></property><property name="placeholderText"><string>Type here</string></property></widget></item></layout></widget></widget></ui>''')
-    (tmp_path / "second.ui").write_text('''<ui><widget class="QDialog" name="Second"><widget class="QPushButton" name="submitButton"/></widget></ui>''')
+    (tmp_path / "first.ui").write_text(
+        '<ui><widget class="QMainWindow" name="First">'
+        '<widget class="QWidget" name="panel"><layout class="QVBoxLayout" name="layout">'
+        '<item><widget class="QPushButton" name="submitButton">'
+        '<property name="text"><string>Send</string></property>'
+        '<property name="accessibleName"><string>Submit form</string></property>'
+        '<property name="placeholderText"><string>Type here</string></property>'
+        "</widget></item></layout></widget></widget></ui>"
+    )
+    (tmp_path / "second.ui").write_text(
+        '<ui><widget class="QDialog" name="Second"><widget class="QPushButton" '
+        'name="submitButton"/></widget></ui>'
+    )
     facts = inspect_project(tmp_path)
     assert facts["selectors"]["submitButton"] == "ambiguous"
     entries = [c for c in facts["control_inventory"] if c["object_name"] == "submitButton"]
