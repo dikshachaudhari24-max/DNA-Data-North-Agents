@@ -1,4 +1,5 @@
-# DNA - Data North Agents
+# DNA 
+
 
 DNA inspects a user-selected Qt project locally and checks reviewed requirements against an existing interactive Windows application. Open `dna dashboard` from the installed environment or use the Qt Creator text-editor action. No project is selected on a bare launch.
 
