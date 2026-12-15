@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
 
 from dna.analysis.analyzer import resource_hints
 from dna.analysis.desktop import digest, inspect_project
@@ -427,6 +428,25 @@ def execute(
                     targets,
                 )
                 payload["reportResolution"] = True
+                from dna.services.observation import evaluate, oracle_digest
+
+                binding = {
+                    "execution_id": uuid4().hex,
+                    "requirement_id": item.requirement_id,
+                    "source": before,
+                    "oracle": reviewed,
+                    "assertions": oracle_digest(item),
+                    "review": review.normalized_hash if review else None,
+                    "pid": pid,
+                    "handle": identity.get("handle"),
+                    "session": record.get("session_id"),
+                    "approval": record.get("approval_binding"),
+                    "context": review.application_context_fingerprint if review else None,
+                    "path": identity.get("path"),
+                    "stamp": identity.get("stamp"),
+                }
+                payload["evidenceBinding"] = binding
+                row["evidence_binding"] = binding
             except ResolutionError as exc:
                 row["diagnostics"] = [str(exc)]
                 continue
@@ -435,29 +455,47 @@ def execute(
             except Exception:
                 state, value = "UNKNOWN_OUTCOME", "Lost UI Automation response."
             if isinstance(value, dict) and "resolution" in value:
-                row["resolution"] = value["resolution"]
-                value = value.get("observation")
-            if state == "OBSERVED":
-                if (
-                    isinstance(value, list)
-                    and len(value) == len(targets)
-                    and all(_text(v) for v in value)
-                ):
-                    observed = value[0] if len(value) == 1 else value
-                    row.update(
-                        actual=observed,
-                        status="PASS" if observed == expected else "FAIL",
-                        evidence_reference=(
-                            f"{identity['module']} UIA: "
-                            + ", ".join(
-                                step["action"] + " " + step["target"] for step in item.instructions
-                            )
-                            + ". Stable text: "
-                            + ", ".join(targets)
-                        ),
-                    )
+                row["resolution"] = (
+                    value["resolution"] if isinstance(value["resolution"], dict) else {}
+                )
+            if isinstance(value, dict) and "execution_evidence" in value:
+                evidence = value["execution_evidence"]
+                if not isinstance(evidence, dict):
+                    evidence = {
+                        "binding": binding,
+                        "outcome": "UNKNOWN_OUTCOME",
+                        "actions": [],
+                        "samples": [],
+                        "dispatch_uncertain": True,
+                    }
+                row["execution_evidence"] = evidence
+                evaluated = evaluate(item, evidence, binding)
+                row.update(evaluated)
+                if evaluated["status"] in {"PASS", "FAIL"}:
+                    row["evidence_reference"] = f"Native UIA execution {binding['execution_id']}"
                     continue
-                state, value = "UNKNOWN_OUTCOME", "Missing or incomplete UI observations."
+                if (
+                    state == "BLOCKED"
+                    and not evidence.get("actions")
+                    and not evidence.get("dispatch_uncertain")
+                    and not cast(dict[str, Any], row.get("resolution") or {}).get("dispatched")
+                ):
+                    row["status"] = "BLOCKED"
+                else:
+                    state = "UNKNOWN_OUTCOME"
+                value = "; ".join(evaluated["diagnostics"])
+            elif state != "BLOCKED":
+                row["execution_evidence"] = {
+                    "binding": binding,
+                    "outcome": "UNKNOWN_OUTCOME",
+                    "actions": [],
+                    "samples": [],
+                    "dispatch_uncertain": True,
+                }
+                state, value = (
+                    "UNKNOWN_OUTCOME",
+                    "Native evidence is missing; dispatch may have occurred. Do not replay.",
+                )
             if state != "BLOCKED":
                 uncertain = True
                 row["status"] = "UNKNOWN_OUTCOME"
@@ -471,7 +509,20 @@ def execute(
         record["diagnostics"] = ["Could not complete integrity verification."]
     if invalid or after != before or reviewed != oracle_after:
         for row in rows:
-            if row["status"] != "UNKNOWN_OUTCOME":
+            execution = row.get("execution_evidence") or {}
+            attempted = (
+                execution.get("dispatch_uncertain")
+                or any(
+                    action.get("attempted")
+                    for action in execution.get("actions", [])
+                    if isinstance(action, dict)
+                )
+                or (row.get("resolution") or {}).get("dispatched")
+            )
+            if attempted:
+                row["status"] = "UNKNOWN_OUTCOME"
+                uncertain = True
+            elif row["status"] != "UNKNOWN_OUTCOME":
                 row["status"] = "BLOCKED"
             row["diagnostics"].append("Source or requirements integrity verification failed.")
         record["diagnostics"] = ["Source or requirements integrity verification failed."]

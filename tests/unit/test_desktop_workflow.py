@@ -324,8 +324,37 @@ def test_revalidate_oracle_and_evidence(project):
         "planner": "ai",
         "report": {"operation_status": "PASS", "requirement_results": [evidence]},
     }
+    from tests.evidence_support import native_evidence
+
+    from dna.services.observation import oracle_digest
+
+    item = resolved["R1"]
+    binding = {
+        "execution_id": "mock",
+        "session": batch.session,
+        "approval": batch.authorization(),
+        "context": review.application_context_fingerprint,
+        "requirement_id": "R1",
+        "source": review.source,
+        "oracle": review.oracle,
+        "review": review.normalized_hash,
+        "assertions": oracle_digest(item),
+        "pid": batch.pid,
+        "handle": 41,
+    }
+    request = {
+        "evidenceBinding": binding,
+        "pid": batch.pid,
+        "handle": 41,
+        "steps": list(item.instructions),
+        "outputs": [a["target"] for a in item.assertions],
+    }
+    evidence.update(
+        evidence_binding=binding,
+        execution_evidence=native_evidence(request, ["different"])["execution_evidence"],
+    )
     assert reconcile(state, batch)["status"] == "FAIL"
-    evidence.update(actual="verified", evidence_reference=None)
+    evidence.update(actual="verified", evidence_reference=None, execution_evidence=None)
     assert reconcile(state, batch)["status"] == "UNKNOWN_OUTCOME"
     csv.write_text(csv.read_text().replace("verified", "revised"))
     assert reconcile(state, batch)["status"] == "INVALID"

@@ -1,3 +1,4 @@
+
 """Exercise the production native resolver with synthetic UIA objects."""
 
 import json
@@ -6,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.evidence_support import native_evidence
 
 from dna.services.resolution import ResolutionError, resolution_request, target_contracts
 
@@ -224,6 +226,7 @@ def test_production_dispatch_carries_trusted_contracts_and_preserves_oracle(
         assert payload["outputs"] == ["status"]
         assert "Delivered" not in json.dumps(payload)
         return ("UNKNOWN_OUTCOME" if uncertain else "OBSERVED"), {
+            **({} if uncertain else native_evidence(payload, ["Delivered"])),
             "observation": "Lost after dispatch" if uncertain else ["Delivered"],
             "resolution": {
                 "dispatched": True,

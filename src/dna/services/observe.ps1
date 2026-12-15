@@ -4,10 +4,13 @@ $ErrorActionPreference = 'Stop'
 $request = [Console]::ReadLine() | ConvertFrom-Json
 $dispatched = $false
 $dispatchCount = 0
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$actionEvidence = @()
+$samples = @()
 $resolutions = @{}
 function Finish-DnaObservation($state, $detail) {
     if ($request.reportResolution -eq $true -and $request.stamp -and !$request.resolveOnly) {
-        $detail = @{observation=$detail; resolution=@{targets=$resolutions; dispatched=$dispatched; dispatch_count=$dispatchCount; status=$state; reason=$(if($state -ne 'OBSERVED'){$detail}else{$null})}}
+        $detail = @{execution_evidence=@{binding=$request.evidenceBinding; actions=@($actionEvidence); samples=@($samples); outcome=$state}; observation=$detail; resolution=@{targets=$resolutions; dispatched=$dispatched; dispatch_count=$dispatchCount; status=$state; reason=$(if($state -ne 'OBSERVED'){$detail}else{$null})}}
     }
     [Console]::WriteLine((@{state=$state; detail=$detail} | ConvertTo-Json -Depth 20 -Compress))
     exit 0
@@ -104,6 +107,19 @@ function Read-DnaText($item) {
     }
     $script:failure = "$scope - cannot read accessible name"
     return $item.Current.Name
+}
+
+function Get-DnaSample($phase) {
+    $values=@()
+    foreach ($key in $request.outputs) {
+        $scope='Observation'
+        $current=Find-DnaControl $key $textTypes
+        $value=[string](Read-DnaText $current)
+        if ($value.Length -gt 512) { Stop-DnaCheck 'Observation exceeds value bound' }
+        $resolved=$resolutions[[string]$key]
+        $values += @{target=$key; property='text'; value=$value; runtime_id=$resolved.runtime_id; automation_id=$resolved.automation_id; process_id=$proc.Id; window_handle=$request.handle}
+    }
+    return @{phase=$phase; at_ms=$clock.ElapsedMilliseconds; read_success=$true; values=@($values)}
 }
 
 try {
@@ -242,23 +258,18 @@ try {
         if ($step.action -eq 'set_text' -and $operation.Current.IsReadOnly) { Stop-DnaCheck 'Read-only input' }
         $actions += @{scope=$scope; step=$step; element=$control; kind=$kind; operation=$operation}
     }
+    if (!$request.resolveOnly) { $samples += Get-DnaSample initial }
     foreach ($action in $actions) {
         if ($request.resolveOnly -eq $true) { continue }
         $scope = $action.scope
         $current = Find-DnaControl $action.step.target $action.kind
         $failure = "$scope - cannot verify control identity"
         if (![Windows.Automation.Automation]::Compare($current,$action.element) -or $proc.HasExited) { Stop-DnaCheck 'Control changed or process exited' }
-        $before = @(
-            for ($j = 0; $j -lt $outputs.Count; $j++) {
-                $scope = "Output $($j + 1)"
-                $same = Find-DnaControl $request.outputs[$j] $textTypes
-                if (![Windows.Automation.Automation]::Compare($same,$outputs[$j])) { Stop-DnaCheck 'Output changed' }
-                [string](Read-DnaText $same)
-            }
-        )
         $current = Find-DnaControl $action.step.target $action.kind
         $action.operation = Get-DnaPattern $current $(if ($action.step.action -eq 'click') { [Windows.Automation.InvokePattern]::Pattern } else { [Windows.Automation.ValuePattern]::Pattern }) $(if ($action.step.action -eq 'click') { 'Invoke' } else { 'Value' })
         if ($action.step.action -eq 'set_text' -and $action.operation.Current.IsReadOnly) { Stop-DnaCheck 'Read-only input' }
+        $event = @{index=$actionEvidence.Count; target=$action.step.target; operation=$action.step.action; input_value=$action.step.value; validated=$true; attempted=$true; returned=$false; start_ms=$clock.ElapsedMilliseconds; end_ms=$null; runtime=$resolutions[[string]$action.step.target]}
+        $actionEvidence += $event
         $dispatched = $true
         $dispatchCount++
         if ($action.step.action -eq 'click') { $action.operation.Invoke() }
@@ -266,27 +277,29 @@ try {
             $action.operation.SetValue([string]$action.step.value)
             if ($action.operation.Current.Value -cne $action.step.value) { throw 'Input not confirmed' }
         }
+        $event.returned=$true
+        $event.end_ms=$clock.ElapsedMilliseconds
     }
     $previous = $null
     if ($request.resolveOnly -eq $true) { Finish-DnaObservation RESOLVED @{targets=$resolutions; dispatched=$false; dispatch_count=0} }
-    for ($i = 0; $i -lt 12; $i++) {
+    $deadline = $clock.ElapsedMilliseconds + 1800
+    $stableCount = 0
+    $previous = $null
+    for ($i=0; $i -lt 12 -and $clock.ElapsedMilliseconds -lt $deadline; $i++) {
         Start-Sleep -Milliseconds 150
-        $stable = $null -ne $previous
-        $changed = $false
-        $values = @()
-        for ($j = 0; $j -lt $outputs.Count; $j++) {
-            $current = Find-DnaControl $request.outputs[$j] $textTypes
-            if (![Windows.Automation.Automation]::Compare($current,$outputs[$j])) { throw 'Output replaced' }
-            $value = Read-DnaText $current
-            if (!$value -or $value.Length -gt 512 -or !$previous -or $previous[$j] -cne $value) { $stable = $false }
-            if ($value -cne $before[$j]) { $changed = $true }
-            $values += [string]$value
-        }
-        if ($stable -and $changed -and !$proc.HasExited) { Finish-DnaObservation OBSERVED $values }
-        $previous = $values
+        $sample = Get-DnaSample final
+        $samples += $sample
+        $serialized = @($sample.values | ForEach-Object { $_.value }) | ConvertTo-Json -Compress
+        if ($null -ne $previous -and $serialized -ceq $previous) { $stableCount++ } else { $stableCount=1 }
+        $initialValues = @($samples[0].values | ForEach-Object { $_.value }) | ConvertTo-Json -Compress
+        if ($stableCount -ge 3 -and $serialized -cne $initialValues) { Finish-DnaObservation OBSERVED @($sample.values | ForEach-Object { $_.value }) }
+        $previous=$serialized
     }
-    Finish-DnaObservation UNKNOWN_OUTCOME 'No stable text change after final action'
+    if ($stableCount -ge 3) { Finish-DnaObservation OBSERVED @($sample.values | ForEach-Object { $_.value }) }
+    Finish-DnaObservation UNKNOWN_OUTCOME 'Observation deadline expired without stable evidence'
+
 } catch {
+    if ($actionEvidence.Count -and !$actionEvidence[-1].returned) { $actionEvidence[-1].error='Native operation did not complete'; $actionEvidence[-1].end_ms=$clock.ElapsedMilliseconds }
     if ($dispatched) { Finish-DnaObservation UNKNOWN_OUTCOME "Observation lost after dispatch; attempted actions: $dispatchCount" }
     Finish-DnaObservation BLOCKED $failure
 }

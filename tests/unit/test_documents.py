@@ -1,3 +1,4 @@
+
 """Synthetic local inputs only. Never attach to a native process."""
 
 import io
@@ -9,6 +10,7 @@ from zipfile import ZipFile
 import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from tests.evidence_support import native_evidence
 
 from dna.requirements.documents import extract
 from dna.services import desktop
@@ -204,7 +206,7 @@ def test_document_changed_after_mock_dispatch(tmp_path, monkeypatch):
                 module="Widgets", major="5", path=str(source), stamp="mock", qt="mock"
             )
         doc.write_text(LINE + " changed")
-        return "OBSERVED", ["current"]
+        return "OBSERVED", native_evidence(payload, ["current"])
 
     monkeypatch.setattr(desktop, "_bridge", fake)
     report = desktop.execute(
@@ -215,7 +217,11 @@ def test_document_changed_after_mock_dispatch(tmp_path, monkeypatch):
         1,
         lambda _: None,
     )
-    assert report["status"] == "INVALID" and report["requirement_results"][0]["status"] == "BLOCKED"
+    assert report["status"] == "UNKNOWN_OUTCOME"
+    row = report["requirement_results"][0]
+    assert row["status"] == "UNKNOWN_OUTCOME"
+    assert row["execution_evidence"]["actions"][0]["attempted"] is True
+    assert "integrity" in row["diagnostics"][-1].lower()
     assert source.read_text() == "QT += widgets"
 
 

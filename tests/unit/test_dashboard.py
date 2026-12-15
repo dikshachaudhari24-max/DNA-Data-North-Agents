@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
+from tests.evidence_support import native_evidence
 
 from dna.core.config import Settings
 from dna.dashboard.server import DashboardHTTPServer
@@ -841,7 +842,7 @@ def test_generic_creator_handoff_with_transient_analysis_and_restart(tmp_path, m
             calls.append(message)
             if "steps" in message:
                 assert expected not in json.dumps(message)
-                return "OBSERVED", [expected]
+                return "OBSERVED", native_evidence(message, [expected])
             return "READY", dict(
                 path=str(filename), stamp="mock", module=module, major="6", qt="mock"
             )
@@ -1044,7 +1045,7 @@ def test_typed_review_is_single_use_without_file(dashboard_server, tmp_path, mon
     def probe(request):
         calls.append(request)
         if "steps" in request:
-            return "OBSERVED", ["updated"]
+            return "OBSERVED", native_evidence(request, ["updated"])
         return "READY", dict(path=str(source), stamp="mock", module="Widgets", major="5", qt="mock")
 
     monkeypatch.setattr(desktop, "_bridge", probe)

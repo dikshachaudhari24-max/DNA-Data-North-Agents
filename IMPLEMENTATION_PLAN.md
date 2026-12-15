@@ -1,5 +1,16 @@
 # Part 3 Implementation Checklist
 
+# Part 6 observation and evidence engine
+
+- [x] Inspect native change-only observation, service verdicts, graph reconciliation, dashboard/PDF and obsolete native test.
+- [x] Structured action attempts/returns and monotonic initial/final sampling in the production bridge; no state reset or replay.
+- [x] One independent evidence evaluator for service and reconciliation; bind requirement/oracle/review/process/window/execution identity, preserve action-dependent uncertainty.
+- [x] Dashboard/PDF reporting retains initial/final values, action/sample records, resolution, stability, state change and individual assertions. Added read-only `scripts/verify_observation.py` for existing dashboard reports. Modernized the opt-in native test to use public connect/preview/review/PID/approval/run/report endpoints against an explicitly configured supported visible application; no retired build/XML flow or authorization bypass.
+- [x] Dedicated evidence module: **43 passed**, including production PowerShell polling with a virtual monotonic clock, stable/unchanged/delayed/unstable outcomes, malformed and cross-bound evidence, partial actions, inputs, multiple assertions and PDF evidence. Existing production mocks now emit structured native evidence. Initial focused run found four obsolete mock/expectation failures; corrected payloads and retained oracle/single-use/no-replay assertions. The polling test harness initially returned PowerShell's nonzero status for its deliberate completion exception; it now handles only that sentinel and rethrows other errors.
+- [x] Final response-validation hardening regression: **413 passed, 1 deselected** in 95.88s. Command: `.venv\Scripts\python.exe -B -m pytest tests/unit tests/integration -q --tb=short --basetemp=.tmp/part6-verified -p no:cacheprovider`. Earlier complete run after integrity retention also passed 413/1. Ruff passed, mypy passed for 116 source files; JavaScript syntax, PowerShell AST and whitespace checks passed. Final documentation protection: 1 passed. Diagnostic CLI help executed successfully. `docs/PART6_IMPLEMENTATION.md` documents architecture, verdict semantics and commands.
+- [x] Native verification attempted separately: modernized `real_qt` test **1 skipped**, explicitly missing DNA_NATIVE_EXECUTE/project/requirements/PID/expected-status configuration. Live read-only production resolver returned BLOCKED: `Selected process is not an authorized project candidate`; PID 15428 had MainWindowHandle=0. No native target actions, observed values or functional verdicts are claimed. No initial-state reset or Part 7 work was performed.
+- Integrity semantics correction: a requirement document changing after dispatch now retains attempted-action evidence and yields UNKNOWN_OUTCOME rather than the prior BLOCKED/INVALID classification. The regression assertion was updated to require both uncertainty and preserved attempted-dispatch evidence. Pre-dispatch integrity failures remain blocked/invalid. Reconciliation retains partial evidence without accepting it as a verdict.
+
 # Part 5 runtime selector resolver
 
 - [x] Inspect production static selector dispatch and native exact-only lookup.

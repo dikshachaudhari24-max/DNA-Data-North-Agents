@@ -77,6 +77,12 @@ def _report_lines(record: dict[str, Any]) -> list[str]:
                 *_wrap("Expected", row.get("expected")),
                 *_wrap("Observed", row.get("actual_observations") or row.get("actual")),
                 *_wrap("Evidence", row.get("evidence_reference") or "Unavailable"),
+                *_wrap("Initial observation", row.get("initial")),
+                *_wrap("State change", row.get("state_change")),
+                *_wrap("Stability", row.get("stability")),
+                *_wrap("Assertions", row.get("assertion_results")),
+                *_wrap("Native execution", row.get("execution_evidence")),
+                *_wrap("Resolution", row.get("resolution")),
             ]
         )
         for diagnostic in row.get("diagnostics", []):

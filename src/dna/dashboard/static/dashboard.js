@@ -370,7 +370,7 @@
       outcomes.className = "chat-run-results";
       for (const row of rows) {
         const line = document.createElement("div");
-        line.textContent = `${row.requirement_id || "Requirement"} · ${row.status || "UNRESOLVED"} · expected ${display(row.expected)} · observed ${display(row.actual ?? row.actual_observations)}${row.resolution ? ` · Runtime resolution: ${JSON.stringify(row.resolution)}` : ""}`;
+        line.textContent = `${row.requirement_id || "Requirement"} · ${row.status || "UNRESOLVED"} · expected ${display(row.expected)} · observed ${display(row.actual ?? row.actual_observations)}${row.resolution ? ` · Initial: ${JSON.stringify(row.initial)}; Change: ${JSON.stringify(row.state_change)}; Stability: ${row.stability || "unavailable"}; Assertions: ${JSON.stringify(row.assertion_results)}; Runtime resolution: ${JSON.stringify(row.resolution)}` : ""}`;
         line.textContent += [row.evidence_reference, ...(row.diagnostics || [])].filter(Boolean).map(value => " | " + value).join("");
         outcomes.append(line);
       }

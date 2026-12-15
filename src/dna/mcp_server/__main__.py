@@ -113,6 +113,7 @@ async def execute_requirement_batch(
         return {"operation_status": "INVALID", "requirement_results": []}
     record = {
         "session_id": batch.session,
+        "approval_binding": batch.authorization(),
         "analysis": {
             "classification": facts["classification"],
             "qt_majors": facts.get("qt_majors", []),

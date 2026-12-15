@@ -52,7 +52,7 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
             raw = report.get("requirement_results", [])
             ids = state["planned_ids"]
             uncertain = (
-                report.get("operation_status") not in {"PASS", "FAIL", "BLOCKED"}
+                report.get("operation_status") not in {"PASS", "FAIL", "BLOCKED", "UNKNOWN_OUTCOME"}
                 or not isinstance(raw, list)
                 or len(raw) != len(ids)
                 or any(
@@ -71,21 +71,40 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
                 note = review.blocked.get(key) or unsupported(item, adapter)
                 verdict = evidence.get("status")
                 reference = evidence.get("evidence_reference")
-                values = actual if isinstance(actual, list) else [actual]
-                if note or verdict == "BLOCKED":
-                    verdict = "BLOCKED"
-                elif (
-                    verdict in ("FAIL", "PASS")
-                    and evidence.get("expected") == oracle
-                    and len(values) == len(expected)
-                    and all(isinstance(v, str) and v.strip() for v in values)
-                    and isinstance(reference, str)
-                    and reference.strip()
+                from dna.services.observation import evaluate, oracle_digest
+
+                binding = evidence.get("evidence_binding", {})
+                if not isinstance(binding, dict):
+                    binding = {}
+                valid_binding = (
+                    binding.get("requirement_id") == key
+                    and binding.get("source") == review.source
+                    and binding.get("oracle") == review.oracle
+                    and binding.get("review") == review.normalized_hash
+                    and binding.get("assertions") == oracle_digest(item)
+                    and binding.get("pid") == batch.pid
+                    and binding.get("session") == batch.session
+                    and binding.get("approval") == batch.authorization()
+                    and binding.get("context") == review.application_context_fingerprint
+                )
+                evaluated = (
+                    evaluate(item, evidence.get("execution_evidence"), binding)
+                    if valid_binding
+                    else {
+                        "status": "UNKNOWN_OUTCOME",
+                        "diagnostics": ["Missing or mismatched execution evidence"],
+                    }
+                )
+                verdict = evaluated["status"]
+                if (
+                    evidence.get("status") == "BLOCKED"
+                    and not evidence.get("execution_evidence", {}).get("actions")
+                    and not (evidence.get("resolution") or {}).get("dispatched")
+                    and not (evidence.get("execution_evidence") or {}).get("dispatch_uncertain")
                 ):
-                    verdict = "PASS" if expected == values else "FAIL"
-                else:
-                    verdict = "UNKNOWN_OUTCOME"
-                    note = "No complete observation. Do not retry automatically."
+                    verdict = "BLOCKED"
+                note = note or "; ".join(evaluated.get("diagnostics", []))
+                actual = evaluated.get("actual")
                 rows.append(
                     {
                         "requirement_id": key,
@@ -94,6 +113,12 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
                         "status": verdict,
                         "evidence_reference": reference,
                         "resolution": evidence.get("resolution"),
+                        "execution_evidence": evidence.get("execution_evidence"),
+                        "evidence_binding": binding,
+                        "assertion_results": evaluated.get("assertion_results", []),
+                        "initial": evaluated.get("initial"),
+                        "state_change": evaluated.get("state_change"),
+                        "stability": evaluated.get("stability"),
                         "diagnostics": [note] if note else evidence.get("diagnostics", []),
                     }
                 )
@@ -107,10 +132,39 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
                 if verdicts == {"PASS"}
                 else "BLOCKED"
             )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         rows = []
+        retained_rows = report.get("requirement_results")
+        for raw_row in retained_rows[:500] if isinstance(retained_rows, list) else []:
+            if not isinstance(raw_row, dict):
+                continue
+            execution = raw_row.get("execution_evidence") or {}
+            action_rows = execution.get("actions") if isinstance(execution, dict) else None
+            attempted = isinstance(execution, dict) and (
+                execution.get("dispatch_uncertain")
+                or any(
+                    isinstance(action, dict) and action.get("attempted")
+                    for action in (action_rows if isinstance(action_rows, list) else [])
+                )
+            )
+            if attempted:
+                rows.append(
+                    {
+                        "requirement_id": raw_row.get("requirement_id"),
+                        "status": "UNKNOWN_OUTCOME",
+                        "actual": None,
+                        "execution_evidence": execution,
+                        "resolution": raw_row.get("resolution"),
+                        "diagnostics": [
+                            "Integrity failed after possible dispatch; "
+                            "evidence retained but not accepted as a verdict."
+                        ],
+                    }
+                )
         status = (
-            "UNKNOWN_OUTCOME" if report.get("operation_status") == "UNKNOWN_OUTCOME" else "INVALID"
+            "UNKNOWN_OUTCOME"
+            if rows or report.get("operation_status") == "UNKNOWN_OUTCOME"
+            else "INVALID"
         )
         issues = ["Source, document or reviewed plan integrity failed. No results accepted."]
     integrity.update(

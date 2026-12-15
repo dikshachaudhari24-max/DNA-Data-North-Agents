@@ -1,3 +1,4 @@
+
 """Offline contracts. Synthetic observations never count as native acceptance."""
 
 import csv
@@ -5,6 +6,7 @@ import json
 from uuid import uuid4
 
 import pytest
+from tests.evidence_support import native_evidence
 
 from dna.requirements.loader import load_requirements
 from dna.services import desktop
@@ -60,7 +62,7 @@ def test_independent_verdict_and_no_replay(oracle, monkeypatch, outcome):
             raise TimeoutError
         if outcome == "BLOCKED":
             return "BLOCKED", "Inaccessible"
-        return "OBSERVED", [value if outcome == "PASS" else uuid4().hex]
+        return "OBSERVED", native_evidence(request, [value if outcome == "PASS" else uuid4().hex])
 
     monkeypatch.setattr(desktop, "_bridge", probe)
     result = desktop.execute(
@@ -90,7 +92,7 @@ def test_integrity_failure_suppresses_pass_without_modifying_any_project(oracle,
         desktop,
         "_bridge",
         lambda request: (
-            ("OBSERVED", [value])
+            ("OBSERVED", native_evidence(request, [value]))
             if "steps" in request
             else (
                 "READY",
@@ -202,7 +204,7 @@ def test_runtime_match_and_scope(oracle, monkeypatch, technology, runtime, versi
     def bridge(request):
         calls.append(request)
         if "steps" in request:
-            return "OBSERVED", [value]
+            return "OBSERVED", native_evidence(request, [value])
         return "READY", {
             "stamp": "1",
             "path": str(path),
@@ -278,7 +280,7 @@ def test_multiple_steps_and_outputs_require_all_evidence(oracle, monkeypatch):
     def bridge(request):
         if "steps" in request:
             assert request["steps"] == inputs and value not in json.dumps(request)
-            return "OBSERVED", [value]
+            return "OBSERVED", native_evidence(request, [value])
         return "READY", {
             "stamp": "1",
             "path": str(path),
