@@ -1,5 +1,19 @@
 # Part 3 Implementation Checklist
 
+# Part 7 application state management
+
+- [x] IMPLEMENTED: typed user-authored state policy, explicit observation semantics, runtime-only state snapshots, canonical fingerprints and deterministic compatibility evaluation.
+- [x] IMPLEMENTED: bounded user-supplied strategy catalog; deterministic single-strategy choice and constrained local Qwen selection when multiple approved candidates exist. No invented reset behavior or new adapter operations.
+- [x] IMPLEMENTED: separate setup/cleanup approval flag bound to the single-use batch; dashboard displays policy and requires a separate confirmation. Server-side execution inspects current state, prepares only when necessary, verifies outcomes and gates functional dispatch inside the native bridge.
+- [x] IMPLEMENTED: per-requirement state reinspection/inheritance, separately recorded setup and cleanup evidence, independent oracle preservation, explicit final-state/idempotent semantics and conservative transition semantics.
+- [x] AUTOMATED_TEST_VERIFIED: initial 25 dedicated tests pass, including production dispatch of two sequential requirements with setup, authorization denial and verification failure preventing functional actions.
+- [x] Final adversarial review and regression: **438 passed, 1 deselected** in 79.03s (`.venv\Scripts\python.exe -B -m pytest tests/unit tests/integration -q --tb=short --basetemp=.tmp/part7-final -p no:cacheprovider`). Dedicated state tests: **25 passed**. Initial suite found the temp-path-sensitive toolchain fixture; corrected its mock to identify one specific qmake path. Subsequent full suite passed.
+- [x] Quality checks: Ruff passed; mypy passed for 117 source files; JavaScript syntax, PowerShell AST and `git diff --check` passed.
+- [x] Actual local Qwen attempted twice: `qwen3.5:4b-q4_K_M`, both selected an allowed reference but declared `UNCERTAIN`; validator rejected, 293 estimated request tokens / 768 output tokens each. No authorization or action dispatch.
+- [x] Live state diagnostic attempted: blocked with `Selected process is not an authorized project candidate`; current process handle is zero. Modernized native opt-in test skipped for missing explicit configuration. No native setup, functional action or verdict was performed.
+- [x] Generic report and exact commands: `docs/PART7_IMPLEMENTATION.md`. Status: IMPLEMENTED and AUTOMATED_TEST_VERIFIED; MODEL_VERIFIED for actual constrained inference/rejection only; NATIVE_VERIFIED pending operator access. Part 8 not started.
+- Baseline regression found a fixture defect: toolchain test used `"first" in str(path)` and the isolated directory `.tmp/part7-first` caused both fake kits to be classified as the first kit. Replaced this with exact comparison to the intended first qmake path; isolated regression passed without changing the expected result.
+
 # Part 6 observation and evidence engine
 
 - [x] Inspect native change-only observation, service verdicts, graph reconciliation, dashboard/PDF and obsolete native test.

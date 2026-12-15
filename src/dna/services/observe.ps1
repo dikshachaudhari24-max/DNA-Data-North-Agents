@@ -8,9 +8,10 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $actionEvidence = @()
 $samples = @()
 $resolutions = @{}
+$stateBaseline = $null
 function Finish-DnaObservation($state, $detail) {
     if ($request.reportResolution -eq $true -and $request.stamp -and !$request.resolveOnly) {
-        $detail = @{execution_evidence=@{binding=$request.evidenceBinding; actions=@($actionEvidence); samples=@($samples); outcome=$state}; observation=$detail; resolution=@{targets=$resolutions; dispatched=$dispatched; dispatch_count=$dispatchCount; status=$state; reason=$(if($state -ne 'OBSERVED'){$detail}else{$null})}}
+        $detail = @{execution_evidence=@{binding=$request.evidenceBinding; actions=@($actionEvidence); samples=@($samples); state_baseline=$stateBaseline; outcome=$state}; observation=$detail; resolution=@{targets=$resolutions; dispatched=$dispatched; dispatch_count=$dispatchCount; status=$state; reason=$(if($state -ne 'OBSERVED'){$detail}else{$null})}}
     }
     [Console]::WriteLine((@{state=$state; detail=$detail} | ConvertTo-Json -Depth 20 -Compress))
     exit 0
@@ -26,8 +27,10 @@ function Test-DnaControl($items, $kind, $owner) {
     $info = $items[0].Current
     if ($info.ProcessId -ne $owner) { Stop-DnaCheck 'Wrong process owner' }
     if ($kind -notcontains $info.ControlType) { Stop-DnaCheck 'Control role mismatch' }
-    if ($info.IsOffscreen) { Stop-DnaCheck 'Hidden or offscreen control' }
-    if (!$info.IsEnabled) { Stop-DnaCheck 'Disabled control' }
+    if (!$request.stateOnly) {
+        if ($info.IsOffscreen) { Stop-DnaCheck 'Hidden or offscreen control' }
+        if (!$info.IsEnabled) { Stop-DnaCheck 'Disabled control' }
+    }
     if ($info.IsPassword) { Stop-DnaCheck 'Protected control' }
 }
 function Get-DnaPattern($item, $pattern, $name) {
@@ -120,6 +123,35 @@ function Get-DnaSample($phase) {
         $values += @{target=$key; property='text'; value=$value; runtime_id=$resolved.runtime_id; automation_id=$resolved.automation_id; process_id=$proc.Id; window_handle=$request.handle}
     }
     return @{phase=$phase; at_ms=$clock.ElapsedMilliseconds; read_success=$true; values=@($values)}
+}
+
+function Get-DnaState($conditions) {
+    if ($conditions.Count -gt 8) { Stop-DnaCheck 'State condition limit exceeded' }
+    $values=@()
+    foreach ($condition in $conditions) {
+        $kind=@([Windows.Automation.ControlType]::Text,[Windows.Automation.ControlType]::Edit)
+        if ($condition.property -eq 'enabled') { $kind += [Windows.Automation.ControlType]::Button }
+        elseif ($condition.property -ne 'text') { Stop-DnaCheck 'Unsupported state property' }
+        $element=Find-DnaControl $condition.target $kind
+        $value=if ($condition.property -eq 'enabled') { [bool]$element.Current.IsEnabled } else { [string](Read-DnaText $element) }
+        $values += @{target=$condition.target; property=$condition.property; value=$value; runtime=$resolutions[[string]$condition.target]}
+    }
+    return @{identity=@{pid=$proc.Id; path=$proc.Path; stamp=$stamp; handle=$handle.ToInt64(); module=$family; major=$major}; values=@($values); complete=$true; provenance='runtime_uia'}
+}
+function Test-DnaState($conditions) {
+    $snapshot=Get-DnaState $conditions
+    $script:stateBaseline=$snapshot
+    for ($i=0; $i -lt $conditions.Count; $i++) {
+        $condition=$conditions[$i]; $value=$snapshot.values[$i].value
+        $ok=switch ($condition.operator) {
+            equals { $value -ceq $condition.value }
+            not_equals { $value -cne $condition.value }
+            empty { $value -ceq '' }
+            nonempty { [string]$value -cne '' }
+            default { $false }
+        }
+        if (!$ok) { Stop-DnaCheck 'STATE_CHANGED: required precondition not satisfied' }
+    }
 }
 
 try {
@@ -230,6 +262,7 @@ try {
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
     if ($window.Current.ProcessId -ne $proc.Id) { Stop-DnaCheck 'Main window owner changed' }
     $textTypes = @([Windows.Automation.ControlType]::Text,[Windows.Automation.ControlType]::Edit)
+    if ($request.stateOnly) { Finish-DnaObservation STATE (Get-DnaState $request.stateConditions) }
     if ($request.steps.Count -lt 1 -or $request.steps.Count -gt 8 -or $request.outputs.Count -lt 1 -or $request.outputs.Count -gt 8) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: malformed operation bounds' }
     foreach ($entry in $request.controls.PSObject.Properties) {
         if (!$entry.Name -or $entry.Name.Length -gt 512 -or $entry.Value.static_id -cne $entry.Name -or $entry.Value.hierarchy.Count -gt 16) { Stop-DnaCheck 'INCOMPLETE_EVIDENCE: malformed identity contract' }
@@ -268,6 +301,7 @@ try {
         $current = Find-DnaControl $action.step.target $action.kind
         $action.operation = Get-DnaPattern $current $(if ($action.step.action -eq 'click') { [Windows.Automation.InvokePattern]::Pattern } else { [Windows.Automation.ValuePattern]::Pattern }) $(if ($action.step.action -eq 'click') { 'Invoke' } else { 'Value' })
         if ($action.step.action -eq 'set_text' -and $action.operation.Current.IsReadOnly) { Stop-DnaCheck 'Read-only input' }
+        if (!$dispatchCount -and $request.requiredState) { Test-DnaState $request.requiredState }
         $event = @{index=$actionEvidence.Count; target=$action.step.target; operation=$action.step.action; input_value=$action.step.value; validated=$true; attempted=$true; returned=$false; start_ms=$clock.ElapsedMilliseconds; end_ms=$null; runtime=$resolutions[[string]$action.step.target]}
         $actionEvidence += $event
         $dispatched = $true

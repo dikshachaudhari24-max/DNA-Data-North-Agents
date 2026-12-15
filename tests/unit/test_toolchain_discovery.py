@@ -147,9 +147,9 @@ def test_multiple_installations_skip_unsupported_qt(
 
     def mixed_versions(name, path, args, **kwargs):
         if name == "qmake QT_VERSION":
-            version = "6.8.0" if "first" in str(path).lower() else "5.15.2"
+            version = "6.8.0" if path == first else "5.15.2"
             return _Probe(ToolInfo(name, "installed", str(path), version), version + "\n", "")
-        if name.startswith("qmake ") and "first" in str(path).lower():
+        if name.startswith("qmake ") and path == first:
             # Return valid Qt 6 metadata so the detector rejects the framework version,
             # rather than treating the executable as missing or unlaunchable.
             key = args[-1]

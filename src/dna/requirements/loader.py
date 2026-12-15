@@ -32,6 +32,7 @@ CANONICAL = {
     "module",
     "priority",
     "preconditions",
+    "state_policy",
     "dependencies",
     "expected",
     "action",
@@ -197,6 +198,15 @@ def parse_rows(
                 test_cases = tuple(parsed_cases)
         except (json.JSONDecodeError, ValueError) as exc:
             row_diags.append(str(exc))
+        state_policy = None
+        if value("state_policy"):
+            try:
+                from dna.services.state import StatePolicy, validate_policy
+
+                state_policy = StatePolicy.model_validate_json(value("state_policy"))
+                validate_policy(state_policy)
+            except ValueError as exc:
+                row_diags.append(str(exc))
         dependencies = tuple(
             part.strip() for part in value("dependencies").split(";") if part.strip()
         )
@@ -237,6 +247,7 @@ def parse_rows(
                 group=value("group") or None,
                 priority=priority,
                 preconditions=preconditions,
+                state_policy=state_policy,
                 dependencies=dependencies,
                 expected_behavior=expected,
                 instructions=instructions,

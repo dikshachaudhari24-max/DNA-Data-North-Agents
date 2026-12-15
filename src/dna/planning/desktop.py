@@ -42,6 +42,8 @@ def _content_hash(requirements: RequirementSet) -> str:
 
 
 class Review(StrictModel):
+    state_strategies: dict[str, str] = Field(default_factory=dict)
+    state_diagnostics: dict[str, dict[str, Any]] = Field(default_factory=dict)
     reference_scope: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
     analysis: list[Outcome] = Field(default_factory=list, max_length=500)
     analysis_calls: int = Field(default=0, ge=0, le=10)
@@ -61,6 +63,7 @@ class Review(StrictModel):
 
 
 class DesktopBatch(StrictModel):
+    state_confirmed: bool = False
     typed: str | None = Field(None, min_length=1, max_length=8000)
     review: Review
     pid: int = Field(strict=True, gt=0, le=2147483647)
@@ -342,7 +345,49 @@ def propose(
                 "execution_ready": False,
                 "runtime_readiness": "NOT_READY",
             }
+    state_strategies = {}
+    state_diagnostics = {}
+    for item in normalized:
+        if item.state_policy:
+            from dna.services.state import propose_strategy
+
+            if len(item.state_policy.strategies) > 1 and (
+                not ready or gateway.calls_made >= settings.llm_max_calls_per_batch
+            ):
+                state_diagnostics[item.requirement_id] = {
+                    "status": "MANUAL_INTERVENTION_REQUIRED",
+                    "calls": 0,
+                }
+                continue
+            observed_state = None
+            runtime_identity = facts.get("application_context", {}).get("runtime_identity")
+            if runtime_identity:
+                from dna.services.desktop import _bridge
+                from dna.services.state import inspect_state
+
+                try:
+                    observed_state = inspect_state(
+                        facts,
+                        {
+                            k: runtime_identity[k]
+                            for k in ("pid", "path", "stamp", "handle", "module", "major")
+                        },
+                        item.state_policy.conditions,
+                        _bridge,
+                    ).model_dump()
+                except (ValueError, OSError, KeyError):
+                    pass
+            selected, diagnostic = propose_strategy(
+                item.state_policy, settings, gateway, observed_state
+            )
+            diagnostic["state_snapshot"] = observed_state
+            state_diagnostics[item.requirement_id] = diagnostic
+            calls += diagnostic.get("calls", 0)
+            if selected:
+                state_strategies[item.requirement_id] = selected
     return Review(
+        state_strategies=state_strategies,
+        state_diagnostics=state_diagnostics,
         reference_scope=reference_scope,
         source=facts.get("source_fingerprint", "0" * 64),
         analysis=coverage,

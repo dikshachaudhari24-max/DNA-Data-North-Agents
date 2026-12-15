@@ -68,6 +68,7 @@ def test_dashboard_executes_repository_qt_fixture(tmp_path: Path) -> None:
             "prompt": "Execute the reviewed structured requirements once",
             "trusted_application": True,
             "oracle_confirmed": True,
+            "state_confirmed": os.environ.get("DNA_NATIVE_STATE_AUTHORIZE") == "1",
             "review_id": preview["review_id"],
             "project_id": project["project_id"],
             "chat_id": project["default_chat"]["chat_id"],

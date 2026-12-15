@@ -10,7 +10,10 @@ from dna.requirements.models import Requirement
 
 
 def oracle_digest(item: Requirement) -> str:
-    return hashlib.sha256(json.dumps(list(item.assertions), sort_keys=True).encode()).hexdigest()
+    value: Any = list(item.assertions)
+    if item.state_policy:
+        value = {"assertions": value, "state_policy": item.state_policy.model_dump()}
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def evaluate(item: Requirement, evidence: Any, binding: dict[str, Any]) -> dict[str, Any]:
@@ -31,6 +34,20 @@ def evaluate(item: Requirement, evidence: Any, binding: dict[str, Any]) -> dict[
             or binding.get("requirement_id") != item.requirement_id
         ):
             raise ValueError("Independent oracle or requirement changed")
+        if item.state_policy and item.state_policy.conditions:
+            from dna.services.state import StateSnapshot, compatibility
+
+            baseline = StateSnapshot.model_validate(evidence.get("state_baseline"))
+            if any(
+                baseline.identity.get(k) != binding.get(k)
+                for k in ("pid", "path", "stamp", "handle")
+            ):
+                raise ValueError("Precondition baseline identity mismatch")
+            if (
+                compatibility(baseline, item.state_policy.conditions, baseline.identity)
+                != "SATISFIED"
+            ):
+                raise ValueError("Required state was not verified before dispatch")
         actions = evidence["actions"]
         samples = evidence["samples"]
         if (
@@ -128,6 +145,14 @@ def evaluate(item: Requirement, evidence: Any, binding: dict[str, Any]) -> dict[
         # Action-dependent prose requires a distinguishable post-action effect.
         # Explicit structured final-state checks without such prose allow unchanged state.
         effect_required = bool(re.search(r"\bwhen\b|\bafter\b", item.description, re.I))
+        if item.state_policy:
+            semantics = item.state_policy.semantics
+            if semantics in {"FINAL_STATE", "IDEMPOTENT_OPERATION"}:
+                effect_required = False
+            elif semantics in {"ACTION_EFFECT", "REQUIRED_TRANSITION"}:
+                effect_required = True
+                if semantics == "REQUIRED_TRANSITION" and not item.state_policy.conditions:
+                    raise ValueError("Required transition needs an explicit verified baseline")
         for i, (assertion, actual) in enumerate(zip(item.assertions, final, strict=True)):
             if assertion.get("operator") != "equals" or assertion.get("property") != "text":
                 raise ValueError("Unsupported assertion semantics")

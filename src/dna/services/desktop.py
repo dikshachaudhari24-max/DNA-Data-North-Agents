@@ -417,6 +417,38 @@ def execute(
             if time.monotonic() - start > 50:
                 row["diagnostics"] = ["Execution budget exhausted before dispatch."]
                 continue
+            if item.state_policy:
+                from dna.services.state import prepare
+
+                try:
+                    managed = prepare(
+                        item.state_policy,
+                        facts if review is not None else record["analysis"],
+                        identity,
+                        bool(record.get("state_authorized")),
+                        _bridge,
+                        review.state_strategies.get(item.requirement_id) if review else None,
+                    )
+                except Exception as exc:
+                    managed = {
+                        "status": "STATE_UNOBSERVABLE",
+                        "attempted": False,
+                        "diagnostic": type(exc).__name__,
+                    }
+                row["state_management"] = managed
+                managed["inherited_from"] = rows[-2]["requirement_id"] if len(rows) > 1 else None
+                try:
+                    state_integrity = digest(root) == before and fingerprint(csv, typed) == reviewed
+                except (OSError, ValueError):
+                    state_integrity = False
+                if not state_integrity:
+                    managed["status"] = "INTEGRITY_CHANGED_AFTER_SETUP"
+                if managed["status"] != "SATISFIED":
+                    row["diagnostics"] = [managed["status"]]
+                    if managed.get("attempted"):
+                        row["status"] = "UNKNOWN_OUTCOME"
+                        uncertain = True
+                    continue
             targets = [check["target"] for check in item.assertions]
             try:
                 from dna.services.resolution import ResolutionError, resolution_request
@@ -427,6 +459,18 @@ def execute(
                     list(item.instructions),
                     targets,
                 )
+                if item.state_policy:
+                    from dna.services.resolution import target_contracts
+
+                    payload["requiredState"] = [
+                        c.model_dump() for c in item.state_policy.conditions
+                    ]
+                    payload["controls"].update(
+                        target_contracts(
+                            facts if review is not None else record["analysis"],
+                            [c.target for c in item.state_policy.conditions],
+                        )
+                    )
                 payload["reportResolution"] = True
                 from dna.services.observation import evaluate, oracle_digest
 
@@ -473,6 +517,35 @@ def execute(
                 row.update(evaluated)
                 if evaluated["status"] in {"PASS", "FAIL"}:
                     row["evidence_reference"] = f"Native UIA execution {binding['execution_id']}"
+                    if item.state_policy and item.state_policy.cleanup:
+                        from dna.services.state import StatePolicy, Strategy, prepare
+
+                        cleanup = StatePolicy(
+                            conditions=item.state_policy.cleanup_conditions,
+                            strategies=[
+                                Strategy(
+                                    reference="S0",
+                                    actions=item.state_policy.cleanup,
+                                    side_effects="Explicitly approved restoration",
+                                )
+                            ],
+                            inputs=item.state_policy.inputs,
+                        )
+                        try:
+                            row["cleanup"] = prepare(
+                                cleanup,
+                                facts if review is not None else record["analysis"],
+                                identity,
+                                bool(record.get("state_authorized")),
+                                _bridge,
+                            )
+                        except Exception:
+                            row["cleanup"] = {"status": "CLEANUP_FAILED"}
+                        if (
+                            cast(dict[str, Any], row["cleanup"]).get("attempted")
+                            and cast(dict[str, Any], row["cleanup"])["status"] != "SATISFIED"
+                        ):
+                            uncertain = True
                     continue
                 if (
                     state == "BLOCKED"

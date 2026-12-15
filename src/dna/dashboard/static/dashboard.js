@@ -370,7 +370,7 @@
       outcomes.className = "chat-run-results";
       for (const row of rows) {
         const line = document.createElement("div");
-        line.textContent = `${row.requirement_id || "Requirement"} · ${row.status || "UNRESOLVED"} · expected ${display(row.expected)} · observed ${display(row.actual ?? row.actual_observations)}${row.resolution ? ` · Initial: ${JSON.stringify(row.initial)}; Change: ${JSON.stringify(row.state_change)}; Stability: ${row.stability || "unavailable"}; Assertions: ${JSON.stringify(row.assertion_results)}; Runtime resolution: ${JSON.stringify(row.resolution)}` : ""}`;
+        line.textContent = `${row.requirement_id || "Requirement"} · ${row.status || "UNRESOLVED"} · expected ${display(row.expected)} · observed ${display(row.actual ?? row.actual_observations)}${row.resolution ? ` · Initial: ${JSON.stringify(row.initial)}; Change: ${JSON.stringify(row.state_change)}; Stability: ${row.stability || "unavailable"}; Assertions: ${JSON.stringify(row.assertion_results)}; State preparation: ${JSON.stringify(row.state_management)}; Cleanup: ${JSON.stringify(row.cleanup)}; Runtime resolution: ${JSON.stringify(row.resolution)}` : ""}`;
         line.textContent += [row.evidence_reference, ...(row.diagnostics || [])].filter(Boolean).map(value => " | " + value).join("");
         outcomes.append(line);
       }
@@ -530,7 +530,10 @@
     }
   }
 
+  const stateScopes = new Map();
   async function reviewRequirements(preview, path) {
+    stateScopes.set(preview.review_id, preview.requirements.filter(r => r.state_policy).map(r => ({requirement: r.requirement_id, policy: r.state_policy, planning: r.state_planning})));
+    if (stateScopes.size > 16) stateScopes.delete(stateScopes.keys().next().value);
     const rows = preview.requirements.map((item) => {
       const expected = item.assertions?.map((assertion) => assertion.expected).filter((value) => value != null);
       const q = item.qwen;
@@ -550,7 +553,7 @@
         d.reason,
         ...d.diagnostics,
       ].filter(Boolean).join("\n  ") : "";
-      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Planning: ${planning.planning_status || "Not proposed"}; ${planning.runtime_readiness || "Requires live UI"}\n  Controls: ${catalog.map(c => `${c.ref}: ${c.label}`).join(", ")}\n  Reference plan: ${JSON.stringify(planning.parsed_response || null)}\n  ${analysis}\n  ${interpretation}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : d?.oracle_validation === "UNSUPPORTED" ? "See interpreted check above" : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
+      return `${item.requirement_id} [${item.status} / ${item.adapter_status}]\n  Planning: ${planning.planning_status || "Not proposed"}; ${planning.runtime_readiness || "Requires live UI"}\n  Controls: ${catalog.map(c => `${c.ref}: ${c.label}`).join(", ")}\n  State policy: ${JSON.stringify(item.state_policy || null)}\n  State planning: ${JSON.stringify(item.state_planning || null)}\n  Reference plan: ${JSON.stringify(planning.parsed_response || null)}\n  ${analysis}\n  ${interpretation}\n  Action (${item.origin}): ${JSON.stringify(item.instructions)}\n  Assertion: ${JSON.stringify(item.assertions)}\n  Description: ${item.description || "(empty)"}\n  Expected: ${item.expected ?? (expected?.length ? expected.join(", ") : d?.oracle_validation === "UNSUPPORTED" ? "See interpreted check above" : "UNSPECIFIED — remains unresolved")}${item.diagnostics?.length ? `\n  Notes: ${item.diagnostics.join("; ")}` : ""}`;
     });
     const extra = preview.count > preview.requirements.length ? `\n… ${preview.count - preview.requirements.length} additional requirements not shown` : "";
     const issueText = preview.diagnostics.length ? `\ndocument diagnostics: ${preview.diagnostics.join("; ")}` : "";
@@ -650,6 +653,10 @@
     const message = [selectedProject.source_path, "PID " + $("#process-id").value, scope,
       "Run only the reviewed actions. Expectations come from the reviewed requirements. Use /only to narrow the scope."].join("\n");
     if (!await confirmDialog("Confirm test scope", message) || runChat !== selectedChat?.chat_id || $("#send-run").disabled) return;
+    const stateScope = stateScopes.get(reviewId) || [];
+    const needsStateApproval = stateScope.some(r => r.policy.strategies?.length || r.policy.cleanup?.length);
+    const stateConfirmed = needsStateApproval && await confirmDialog("Authorize setup and cleanup", JSON.stringify(stateScope, null, 2));
+    if (needsStateApproval && !stateConfirmed) return;
     submitting = true;
     updateSendButton();
     try {
@@ -664,6 +671,7 @@
         attachment_id: requirementsAttachmentId || null,
         process_id: $("#process-id").valueAsNumber,
         oracle_confirmed: $("#oracle-confirm").checked,
+        state_confirmed: stateConfirmed,
         project_id: selectedProject.project_id,
         chat_id: selectedChat.chat_id,
       });

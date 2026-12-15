@@ -1,0 +1,2 @@
+requirement_id,description,instructions,assertions
+REQ_PASS_TEST,Value 10 should be displayed when Button 1 is clicked.,"[{""action"": ""click"", ""target"": ""MainWindow.centralwidget.pushButton""}]","[{""target"": ""MainWindow.centralwidget.outputLabel"", ""property"": ""text"", ""operator"": ""equals"", ""expected"": ""10""}]"

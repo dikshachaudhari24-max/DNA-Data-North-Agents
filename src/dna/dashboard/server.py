@@ -89,6 +89,7 @@ class DashboardRunRequest(StrictModel):
     review_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
     process_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     oracle_confirmed: bool = Field(False, strict=True)
+    state_confirmed: bool = Field(False, strict=True)
     trusted_application: bool = Field(strict=True)
     source_fingerprint: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     _plain_prompt = field_validator("prompt")(_conversation)
@@ -1256,6 +1257,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         ),
                         "planning_context": review.context_diagnostics.get(item.requirement_id, {}),
                         "interpretation": decision.model_dump(mode="json"),
+                        "state_policy": item.state_policy.model_dump(mode="json")
+                        if item.state_policy
+                        else None,
+                        "state_planning": review.state_diagnostics.get(item.requirement_id),
                         "needs_clarification": decision.needs_clarification,
                         "can_apply_missing_steps": can_apply_missing_steps(original),
                         "origin": "Qwen proposal"
@@ -1403,6 +1408,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 session=session,
                 trusted=data.trusted_application,
                 confirmed=data.oracle_confirmed,
+                state_confirmed=data.state_confirmed,
                 selected=record["selected_ids"],
             )
             if data.review_id:

@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import Field
 
+from dna.services.state import StatePolicy
 from dna.testing.models import StrictModel
 
 
@@ -38,6 +39,7 @@ class Requirement(StrictModel):
     group: str | None = None
     priority: str | None = None
     preconditions: tuple[str, ...] = ()
+    state_policy: StatePolicy | None = None
     dependencies: tuple[str, ...] = ()
     expected_behavior: str | None = None
     instructions: tuple[dict[str, Any], ...] = ()

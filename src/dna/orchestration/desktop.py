@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from langsmith import tracing_context
@@ -113,6 +113,8 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
                         "status": verdict,
                         "evidence_reference": reference,
                         "resolution": evidence.get("resolution"),
+                        "state_management": evidence.get("state_management"),
+                        "cleanup": evidence.get("cleanup"),
                         "execution_evidence": evidence.get("execution_evidence"),
                         "evidence_binding": binding,
                         "assertion_results": evaluated.get("assertion_results", []),
@@ -123,6 +125,11 @@ def reconcile(state: AgentState, batch: DesktopBatch) -> dict[str, Any]:
                     }
                 )
             verdicts = {row["status"] for row in rows}
+            uncertain = uncertain or any(
+                cast(dict[str, Any], row.get("cleanup") or {}).get("attempted")
+                and cast(dict[str, Any], row.get("cleanup") or {}).get("status") != "SATISFIED"
+                for row in rows
+            )
             status = (
                 "UNKNOWN_OUTCOME"
                 if uncertain or "UNKNOWN_OUTCOME" in verdicts

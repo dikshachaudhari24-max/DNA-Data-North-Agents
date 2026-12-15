@@ -83,6 +83,8 @@ def _report_lines(record: dict[str, Any]) -> list[str]:
                 *_wrap("Assertions", row.get("assertion_results")),
                 *_wrap("Native execution", row.get("execution_evidence")),
                 *_wrap("Resolution", row.get("resolution")),
+                *_wrap("State preparation", row.get("state_management")),
+                *_wrap("Cleanup", row.get("cleanup")),
             ]
         )
         for diagnostic in row.get("diagnostics", []):
